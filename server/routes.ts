@@ -2,6 +2,7 @@
  * Fallon HTTP API (framework-agnostic). Mounted by api/[...path].ts on Vercel and by
  * scripts/dev-server.ts locally. See README "API" for the contract.
  */
+import { sweepExpiredReservations } from "./agent/sweeper";
 import { PublicKey } from "@solana/web3.js";
 import nacl from "tweetnacl";
 import { fromUnits, toUnits, shareScopeHash, decryptAsClinic, receiptLeaf, proofOf, verifyProof, type SignedQuote, type SignedApproval, type ShareScope } from "../sdk";
@@ -237,10 +238,13 @@ on("POST", "/api/webhooks/helius", async (r) => {
   return { sync, audit: { findings: audit.findings.length, actions: audit.actions } };
 });
 /** Vercel cron (vercel.json): index events, treasury alerts, audit. */
+on("POST", "/api/reservations/sweep", async () => sweepExpiredReservations());
+
 on("GET", "/api/cron/tick", async (r) => {
   const secret = process.env.CRON_SECRET;
   if (secret && r.headers?.authorization !== `Bearer ${secret}`) throw bad("unauthorized", 401);
-  return { sync: await syncSponsor({ force: true }), treasury: await treasury({ notify: true }).then((t) => ({ runwayDays: t.runwayDays, alerts: t.alerts.length })), audit: await runAudit().then((a) => ({ findings: a.findings.length, actions: a.actions })) };
+  const sweep = await sweepExpiredReservations().catch((e) => ({ error: String(e?.message ?? e) }));
+  return { sweep, sync: await syncSponsor({ force: true }), treasury: await treasury({ notify: true }).then((t) => ({ runwayDays: t.runwayDays, alerts: t.alerts.length })), audit: await runAudit().then((a) => ({ findings: a.findings.length, actions: a.actions })) };
 });
 
 // ───────── verify a receipt (N4) ─────────

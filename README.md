@@ -1,0 +1,182 @@
+# Fallon: a sponsored care wallet with a Care Navigator agent (Solana)
+
+Fallon lets an **employer, university, NGO or insurer** pre-fund a care pool for a group of people. The program holds the pool on-chain. A **Care Navigator agent** helps each member find a nearby, verified clinic. It collects signed quotes, picks the best one within the sponsor's on-chain policy and her own limits, and pays the clinic from the pool, either automatically under her threshold or after one tap with her Care Key.
+
+The sponsor sees a receipt for every payment, but **never her identity or health data**. The clinic sees only the fields she chose to share, and only after it has been paid.
+
+- **Network:** Solana devnet
+- **Program ID:** `4djmQv592wKWandFK9RVigg43yo8h1MBQn3dTMPDdo2A` (`care_pool`, Anchor 1.2)
+- **Tests:** 26 Anchor tests pass on a local validator. The 26-step end-to-end run passes on a local validator and on devnet ([docs/e2e-devnet.log](docs/e2e-devnet.log)).
+- **Money:** devnet **test-USDC** (a mint we control). It has no value.
+
+> Fallon is not a diagnosis tool. Cycle flags come from simple on-device rules and only suggest seeing a clinician. If an emergency flag is raised, the agent refuses to transact and points to urgent care.
+
+---
+
+## 1. How money moves (custody)
+
+| | |
+|---|---|
+| Custody | A **program-owned vault** per sponsor (PDA `["vault", sponsor]`). The program is its only authority. |
+| Funding | `fund_pool` / top-up. **Anyone** can add funds (the sponsor, a donor, or the treasury agent's draft signed by the sponsor). |
+| Withdrawal | **None.** No instruction, SDK method, API route or UI moves money back to the sponsor. Funds are **committed to care**. |
+| Sponsor controls | `set_paused` (stops new reservations and new non-reserved payments), `set_agent_policy`, clinic registration and re-activation, enrolment policy (caps). |
+| Per-visit reservation | `reserve_quote` holds the exact quote amount (`sponsor.reserved += amount`) when the approval card is shown, or atomically with auto-pay. |
+| Release | Paying consumes the hold. Declining (her Care Key or the agent) or expiry releases it. After expiry **anyone** can call `release_reservation`. The amount goes back to the pool's **available** balance, never to the sponsor. Rent goes to the agent that paid for the account. |
+| Available | `vault balance − reserved`. New holds and non-reserved payments need `available ≥ amount`. |
+| Fee | `fee_bps` is set in config and capped on-chain at **5% (≤ 500 bps)**. The demo uses 2%. The fee is split inside `pay_clinic` (clinic net plus fee to the treasury ATA). |
+
+A paused pool still honours live reservations: a visit already on her approval card can still settle. The expiry sweeper (`POST /api/reservations/sweep`, also run by the cron tick) releases stale holds.
+
+### Program upgrade authority (disclosure)
+
+The devnet program is **upgradeable**. Its upgrade authority is `CHU2XkUHNDVNeQDUWAkLvsW9SGYLJCycLqNiW2pi5rZq`, a single developer key. Whoever holds that key could ship new code, including code that moves vault funds. "Non-withdrawable" therefore holds **only for the current code**. Before any mainnet use, the plan is to move the authority to a multisig (for example Squads) with a timelock, or set it to `None` (immutable) once audited. Check it with:
+
+```bash
+solana program show 4djmQv592wKWandFK9RVigg43yo8h1MBQn3dTMPDdo2A --url devnet
+```
+
+## 2. The agent (deterministic money path; the LLM only explains)
+
+The Care Navigator runs a fixed tool pipeline. Every step is logged in a trace returned by the API:
+
+`read_policy → list_clinics (verified + allowlisted) → request_quotes → verify_quote (Ed25519, nonce, payee, expiry) → price_check (Firecrawl price guard) → rank_quotes → quote_shopping → reserve_quote → explain`
+
+- Ranking, policy checks and the pay or ask decision are **pure functions** (`server/agent/ranker.ts`, `navigator.ts`). A `decision_digest` (SHA-256 of ranking version, shortlist and chosen quote) is written on-chain with the payment.
+- The LLM (Groq `openai/gpt-oss-20b`) only writes the plain-language explanation from facts we pass it. It **never** chooses amounts, payees or whether to pay. It is off unless she consents, and it never sees raw cycle data.
+- **Auto-pay:** if `amount ≤ min(her autoPayThreshold, agentPolicy.auto_pay_max)` the agent submits `reserve + pay` in one transaction. Otherwise the reservation is made and she sees an **approval card**. Her Care Key signs a SHA-256 digest of the exact quote and share scope, which is verified on-chain via the Ed25519 precompile.
+
+## 3. Agentic finance features
+
+| # | Feature | Where | What it does |
+|---|---|---|---|
+| 1 | **Treasury agent** | `server/agent/treasury.ts`, `GET /api/sponsor/treasury` | 14-day burn rate, runway days, `low_balance` and `runway` alerts written to notifications, and an **unsigned top-up transaction draft** (`fund_pool`, fee payer = sponsor) that the sponsor signs. `POST /api/sponsor/treasury/submit` relays a sponsor-signed draft. `POST /api/demo/treasury/sign-topup` signs with the demo sponsor key (demo only). |
+| 2 | **Policy wallet** | on-chain `AgentPolicy` PDA `["agent_policy", sponsor]`, `set_agent_policy` | Per-visit cap, **daily cap** (rolling UTC day, `spent_today`), auto-pay max, care-category bitmask, **clinic allowlist** (≤ 8). Enforced **on-chain** in `reserve_quote` and `pay_clinic`, so a compromised agent key cannot exceed it. Requires `daily ≥ per_visit ≥ auto_pay_max`. |
+| 3 | **Quote shopping** | `navigator.ts` | Collects Ed25519-signed quotes, checks each against the Firecrawl-extracted public price list (price guard), reserves the best-ranked quote that passes every policy check, and logs **savings vs the median quote** (`shopping.savingsVsMedianUsd`). |
+| 4 | **Agent pays for its own tools** | `server/agent/opsbudget.ts`, `GET /api/agent/ops` | A **separate ops wallet** (`FALLON_OPS_KEY`) pays per call: `firecrawl_scrape` 0.01, `clinic_verification` 0.002, `price_guard` 0.001 test-USDC. Each call is an SPL `transferChecked` to the tool-provider wallet with a memo `fallon-ops:<tool>:x<units>:<id>`, receipted on devnet and capped daily (`FALLON_OPS_DAILY_CAP_USD`, default 1). The code refuses if the source is the care vault, and the program has no path for tools to draw on the pool. **This is not x402.** It is a plain transfer to a provider wallet we control. |
+| 5 | **Audit agent** | `server/agent/audit.ts`, `POST /api/audit/run`, cron | Reconciles on-chain receipts against agent runs and flags **duplicates** (same enrolment + clinic + service within 24 h) and **price spikes** (> 2× median with ≥ 3 samples, or > 1.5× the clinic's public list max). It auto-calls `pause_clinic` (agent-signed, **moves no money**; only the sponsor can re-activate) and notifies the sponsor. |
+
+## 4. Receipts and notifications (sponsor)
+
+- **On-chain events:** `PoolFunded`, `PoolPaused`, `AgentPolicySet`, `QuoteReserved`, `ReservationReleased {reason: 0 paid, 1 expired, 2 declined via agent, 3 declined by her}`, `PaymentReceipt`, `ClinicPaused`. All carry `ts`.
+- **Receipt record** (`GET /api/sponsor/receipts`, `?format=csv`): tx signature, clinic, service category, amount, fee, net, fee bps, user-approved flag, Merkle leaf and index, receipts root, decision digest and explorer link. It contains **no identity, enrolment address or health data**.
+- **Merkle receipts:** each payment appends a leaf to a depth-16 tree whose root is stored on the sponsor account. `POST /api/verify` returns an inclusion proof.
+- **Notifications** (`GET /api/sponsor/notifications`): rows in `sponsor_notifications` (Supabase Realtime publication in `supabase/schema.sql`), built by the indexer from events plus treasury and audit alerts. Kinds: `payment`, `quote_reserved`, `reservation_released`, `pool_funded`, `pool_paused`, `agent_policy_set`, `clinic_paused`, `audit_flag`, `low_balance`, `runway`.
+- **Email digest:** `GET /api/sponsor/digest` builds the text. It is a **stub**: `sent: false`, nothing is emailed.
+- **Ingestion:** `syncSponsor` reads `getSignaturesForAddress(sponsor)` with a per-signature cache and backoff for public-RPC 429s. `POST /api/webhooks/helius` (`Authorization: $FALLON_WEBHOOK_SECRET`, the Helius auth-header format) and `GET /api/cron/tick` (Bearer `CRON_SECRET`) trigger syncs.
+
+## 5. Privacy model
+
+- **Care Key:** an Ed25519 key that stays on her device. The sponsor's enrolment record holds only this key and a salted invite commitment, with no name or email. She never needs SOL: the agent relays her signed transactions as fee payer.
+- **Health data stays on device.** Cycle logs run through local rules. Only flags (and the fields she picks) are encrypted to the chosen clinic (NaCl secretbox with a per-share key, sealed to the clinic's X25519 box key). The decryption key is released to the clinic **after** the on-chain payment and can be revoked.
+- **Sponsor view:** aggregates are hidden under k = 5. Receipts carry no identity.
+- **Pollar login** (email or Google) is optional and only for the app session. Pollar managed wallets cannot sign custom program transactions, so approvals always use the Care Key.
+
+## 6. Implemented vs simulated
+
+| Area | Status |
+|---|---|
+| `care_pool` program: vault custody, reservations, AgentPolicy, pause_clinic, Ed25519 quote and approval checks, nonce replay guard, fee split ≤ 5%, Merkle receipts, events | **Implemented**, deployed on devnet, 26 tests |
+| No-withdraw custody | **Implemented** (no instruction exists; a test asserts the IDL has no withdraw) |
+| Care Key relay (she holds no SOL), invite enrolment, encrypted share with key release after payment | **Implemented** |
+| Treasury agent, audit agent (real `pause_clinic` txs), quote shopping, policy wallet | **Implemented** (deterministic) |
+| Receipts API, CSV/JSON export, notifications, Merkle proof | **Implemented** (memory store; Supabase store and schema written but **not connected**, no credentials) |
+| Firecrawl price extraction | **Implemented** against a real public page (Microafia Healthcare, Nairobi, imaging price list). A saved extraction (`data/firecrawl.sample.microafia.json`) is the fallback |
+| LLM explanation | **Implemented** (Groq). Wording only |
+| Clinics and their quote signing | **Simulated** (`server/clinics/simulator.ts`, 3 demo clinics with server-held quote keys) |
+| Clinic verification (SAS attestation) | **Simulated**: `verified_until` + `verification_ref` on the clinic account |
+| Money | **Simulated**: devnet test-USDC mint we control |
+| Sponsor signing | **Demo shortcut**: the server holds the demo sponsor key. Production: the sponsor signs drafts in their own wallet |
+| Agent tool micropayments | **Real devnet transfers** to our own tool-provider wallet. **Not x402**, no third-party provider is paid |
+| Email digest | **Stub** (`sent: false`) |
+| Supabase Realtime | Schema and publication written; **not deployed** |
+| Pollar login | Wired in the UI. Its config fetch is blocked by CORS from localhost (the app origin must be allow-listed in the Pollar dashboard). **Not verified end-to-end** |
+| Subscriptions / token-delegation funding | **Roadmap only**: rejected on-chain (`InvalidPolicy`) in this version |
+
+## 7. Threat model (summary)
+
+| Threat | Mitigation |
+|---|---|
+| Agent key compromised | On-chain AgentPolicy (per-visit, daily, allowlist, categories) and her caps bound every payment. Payments only go to registered, active clinic payout ATAs from a signed quote. Above auto-pay, her Care-Key signature is required. The agent cannot withdraw (no instruction exists). |
+| Malicious or compromised clinic | Quote signatures are bound to the clinic's registered quote key. Price guard against the public list. The audit agent pauses on spikes or duplicates. The sponsor controls re-activation. |
+| Replay | Per-enrolment sequential nonce (a quote must carry exactly `next_nonce`); quote expiry; the reservation PDA is keyed by nonce. |
+| Sponsor rug | No withdraw path. Pause only stops new spend, and live holds still settle. **Residual risk: the upgrade authority** (see §1). |
+| Funds stuck in holds | Holds expire (the quote TTL is 15 min in the demo). After expiry anyone can release them back to available. The cron sweeper does this automatically. |
+| Sponsor learns health data | Receipts have no identity or health fields; k-anonymity on aggregates; encrypted share keys go only to the paid clinic. |
+| Tools draining care funds | The ops wallet is separate; the code refuses the vault as a source; the program has no tool-payment path. |
+| LLM manipulation / prompt injection | The LLM has no tools and no money authority. It receives computed facts and returns text. |
+| Server compromise (demo) | The demo sponsor key and clinic quote keys live on the server. Production moves sponsor signing to the sponsor's wallet and quote keys to clinics. |
+| Public RPC limits | Per-signature caches, exponential backoff, throttled sync. Use a dedicated RPC (Helius) in production. |
+
+## 8. API
+
+Base URL: `/api`. Request and response bodies are JSON. Amounts are in base units (6 decimals) unless the field ends in `Usd`.
+
+| Method & path | Purpose |
+|---|---|
+| `GET /config` | Cluster, program, mint, agent, sponsor, custody note, store and LLM mode |
+| `GET /health` | Liveness |
+| `POST /enroll/redeem` | `{inviteCode, careKey}` → enrol a Care Key (invite commitment) |
+| `POST /relay/build` · `POST /relay/submit` | Build a tx for her Care Key to sign (agent = fee payer) / submit the signed tx |
+| `GET /enrollment/:address` | Her policy, caps and status |
+| `POST /insights` | Optional LLM wording for on-device flags (consent required) |
+| `POST /agent/run` | Run the Navigator. Returns trace, candidates, chosen quote, shopping, reservation, decision and paid (if auto-pay) |
+| `POST /agent/approve` | `{quote, approval, receiptCommitment, share?}`: pay with her Care-Key approval |
+| `POST /agent/decline` | Release the hold (reason 2/3) |
+| `GET /agent/run/:id` | Stored run |
+| `GET /clinics` · `GET /clinic/:id` | Directory joined with the on-chain registry / clinic bookings |
+| `POST /clinic/:id/quote` | Simulated clinic quote endpoint (signed) |
+| `POST /share/release` · `POST /share/revoke` | Release the share key to the paid clinic / revoke it |
+| `POST /ingest/firecrawl` | `{url}`: extract a public price list (paid from the ops budget) |
+| `GET /sponsor` | Pool state, custody `{vaultUsd, reservedUsd, availableUsd}`, agent policy, clinics, k-anon aggregates |
+| `POST /sponsor/clinic` | Register or re-activate a clinic |
+| `POST /sponsor/pause` | `{paused}` |
+| `POST /sponsor/deposit` | Demo top-up (sponsor key) |
+| `POST /sponsor/agent-policy` | Set AgentPolicy |
+| `GET /sponsor/receipts[?format=csv]` | Receipt records (JSON or CSV) |
+| `GET /sponsor/notifications` | Notifications (forces a sync and treasury check) |
+| `GET /sponsor/digest` | Email digest text (stub) |
+| `GET /sponsor/treasury` | Runway, alerts, unsigned top-up draft (base64) |
+| `POST /sponsor/treasury/submit` | Relay a sponsor-signed draft |
+| `POST /demo/treasury/sign-topup` | Demo: sign the draft with the demo sponsor key |
+| `GET /agent/ops` | Ops budget wallet, spend today, micropayment receipts |
+| `POST /audit/run` | Run the audit agent |
+| `POST /reservations/sweep` | Release expired holds back to available |
+| `POST /verify` | Merkle inclusion proof for a receipt |
+| `POST /webhooks/helius` | Webhook sync and audit trigger (`Authorization: $FALLON_WEBHOOK_SECRET`) |
+| `GET /cron/tick` | Sweep, sync, treasury and audit (`Authorization: Bearer $CRON_SECRET`) |
+| `POST /demo/heal` · `POST /demo/carekey` | Demo helpers |
+
+## 9. Run it
+
+Prerequisites: Node 20+, Rust, Solana CLI 2.x, Anchor 1.2.
+
+```bash
+npm install && npm --prefix app install
+anchor build && npm test                 # 26 program tests on a local validator
+npm run e2e                              # boots solana-test-validator, seeds, runs 26 steps
+E2E_RPC=devnet npm run e2e               # same against devnet using .env.local
+
+# devnet: seed (idempotent) then run API + app
+cp .env.example .env.local               # fill keys or let seed generate them
+npm run seed
+npx tsx scripts/dev-server.ts            # API on :8787
+npm run dev:app                          # UI on :5173 (proxies /api)
+```
+
+The repo is laid out as: `programs/care_pool` (Anchor), `sdk/` (TS client, PDAs, quote/approval/share crypto, rules), `server/` (routes, agent, indexer, stores), `api/[...path].ts` (Vercel function), `app/` (Vite + React, minimal UI), `scripts/` (seed, e2e, dev server), `supabase/schema.sql`.
+
+### Devnet addresses
+
+| | |
+|---|---|
+| Program | `4djmQv592wKWandFK9RVigg43yo8h1MBQn3dTMPDdo2A` |
+| Demo sponsor | `7RCvyAfmmy35cbShA25snJv7Rq3Cxj8qbXMcmDx1Mmux` |
+| Agent (fee payer, reserve/pay signer) | `BZV4z6HkaoiN2oY2Ce7BY5KLoA4GDN9rx1iWQNvP5f8z` |
+| test-USDC mint | `3opy5Cra8JYDkBjGhHvgCabiaqfw4bB4GfWxzkZcwzb7` |
+| Ops budget wallet | `6yQZJkpmRqwz87xZBmutaVhJJYJ23PG2DwVHqB54UyLj` |
+| Upgrade authority | `CHU2XkUHNDVNeQDUWAkLvsW9SGYLJCycLqNiW2pi5rZq` |
+
+## 10. Business model
+
+The sponsor pays for care; Fallon earns a protocol fee on each clinic payment, capped on-chain at 5% (2% in the demo). Sponsors buy runway visibility, audit and receipts. Members pay nothing and need no crypto.
