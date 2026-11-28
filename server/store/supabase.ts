@@ -27,6 +27,18 @@ export class SupabaseStore implements Store {
     if (error) throw error;
     return (data ?? []).length > 0;
   }
+  async putReceipts(rs: SponsorReceipt[]) {
+    if (!rs.length) return;
+    const { error } = await this.db.from("sponsor_receipts").upsert(rs.map((r) => ({ signature: r.signature, sponsor: r.sponsor, clinic: r.clinic, service: r.service, amount: r.amount, fee: r.fee, leaf_index: r.leafIndex, ts: new Date(r.ts * 1000).toISOString(), record: r })));
+    if (error) throw error;
+  }
+  async putNotifications(ns: SponsorNotification[]) {
+    if (!ns.length) return 0;
+    const uniq = [...new Map(ns.map((n) => [n.id, n])).values()];
+    const { error, data } = await this.db.from("sponsor_notifications").upsert(uniq.map((n) => ({ id: n.id, sponsor: n.sponsor, kind: n.kind, severity: n.severity, title: n.title, body: n.body, data: n.data ?? {}, signature: n.signature ?? null, ts: new Date(n.ts * 1000).toISOString() })), { onConflict: "id", ignoreDuplicates: true }).select("id");
+    if (error) throw error;
+    return (data ?? []).length;
+  }
   async listNotifications(sponsor: string, limit = 100) {
     const { data } = await this.db.from("sponsor_notifications").select("*").eq("sponsor", sponsor).order("ts", { ascending: false }).limit(limit);
     return (data ?? []).map((d: any) => ({ id: d.id, sponsor: d.sponsor, kind: d.kind, severity: d.severity, title: d.title, body: d.body, data: d.data, signature: d.signature ?? undefined, ts: Math.floor(new Date(d.ts).getTime() / 1000), read: d.read }));

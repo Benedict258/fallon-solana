@@ -12,6 +12,7 @@ import { encryptForClinic } from "../../sdk/share";
 import { summarize, type PeriodEntry } from "../../sdk/rules";
 import { get, post , setAdminToken, hasAdminToken } from "./api";
 import { loadCareKey, newCareKey, forgetCareKey } from "./carekey";
+import { subscribeNotifications, realtimeConfigured, type LiveNotification, type LiveStatus } from "./realtime";
 
 const POLLAR_KEY = import.meta.env.VITE_POLLAR_API_KEY as string | undefined;
 const pre = (x: unknown) => <pre style={{ background: "#f4f4f4", padding: 8, overflow: "auto", maxHeight: 360, fontSize: 12 }}>{JSON.stringify(x, null, 2)}</pre>;
@@ -167,10 +168,50 @@ function Sponsor() {
         <button onClick={() => show(post("/api/sponsor/pause", { paused: !s?.paused }))}>{s?.paused ? "Resume" : "Pause"} pool</button>
         <button onClick={() => show(get("/api/sponsor/digest"))}>Email digest (stub)</button>
       </div>
+      {s?.address && <LiveNotifications sponsor={s.address} onChange={load} />}
       <h4>Clinics</h4>
       {(s?.clinics ?? []).map((c: any) => <div key={c.address}>{c.name} · {c.services.join(", ")} · {c.active ? "active" : "paused"} <button onClick={() => show(post("/api/sponsor/clinic", { clinic: c.address, active: !c.active }))}>{c.active ? "pause" : "re-activate"}</button></div>)}
       <p style={{ fontSize: 12 }}>Aggregates under k={s?.kThreshold} are hidden. No identities or health data are shown to sponsors.</p>
       {view && pre(view)}
+    </div>
+  );
+}
+
+/** Live feed: Supabase Realtime INSERTs on sponsor_notifications; polls the API every 20 s if Realtime is unavailable. */
+const POLL_MS = 20_000;
+function LiveNotifications({ sponsor, onChange }: { sponsor: string; onChange: () => void }) {
+  const [items, setItems] = useState<LiveNotification[]>([]);
+  const [status, setStatus] = useState<LiveStatus>("connecting");
+  const [fresh, setFresh] = useState<Set<string>>(new Set());
+  const merge = (list: LiveNotification[], mark = false) => setItems((prev) => {
+    const seen = new Set(prev.map((x) => x.id));
+    const add = list.filter((x) => !seen.has(x.id));
+    if (mark && add.length) setFresh((f) => new Set([...f, ...add.map((x) => x.id)]));
+    return [...add, ...prev].sort((a, b) => b.ts - a.ts).slice(0, 50);
+  });
+  const fetchAll = (mark = false) => get("/api/sponsor/notifications").then((r) => merge(r.notifications ?? [], mark)).catch(() => {});
+  useEffect(() => { fetchAll(); }, [sponsor]);
+  useEffect(() => subscribeNotifications(sponsor, (n) => { merge([n], true); onChange(); }, setStatus), [sponsor]);
+  useEffect(() => {
+    if (status !== "unavailable") return;
+    const t = setInterval(() => fetchAll(true), POLL_MS);
+    return () => clearInterval(t);
+  }, [status, sponsor]);
+  const label = status === "live" ? "● live (Supabase Realtime)" : status === "connecting" ? "connecting…" : `polling every ${POLL_MS / 1000}s${realtimeConfigured ? " (Realtime unavailable)" : " (Realtime not configured)"}`;
+  return (
+    <div data-testid="live-notifications" style={{ border: "1px solid #ddd", padding: 8, margin: "8px 0" }}>
+      <b>Notifications</b> <span data-testid="live-status" style={{ fontSize: 12, color: status === "live" ? "#070" : "#a60" }}>{label}</span>
+      <button style={{ marginLeft: 8 }} onClick={() => fetchAll(true)}>Refresh</button>
+      <div style={{ maxHeight: 220, overflow: "auto", fontSize: 13 }}>
+        {items.length === 0 && <div style={{ color: "#888" }}>No notifications yet.</div>}
+        {items.map((n) => (
+          <div key={n.id} style={{ padding: "3px 0", borderBottom: "1px solid #f0f0f0", background: fresh.has(n.id) ? "#fffbe0" : undefined }}>
+            <span style={{ color: n.severity === "warning" ? "#a60" : n.severity === "critical" ? "#a00" : "#333" }}>{n.title}</span>
+            <span style={{ color: "#888", fontSize: 11 }}> · {new Date(n.ts * 1000).toLocaleString()}</span>
+            <div style={{ color: "#555", fontSize: 12 }}>{n.body}</div>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

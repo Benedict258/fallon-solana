@@ -316,9 +316,10 @@ export class CarePoolClient {
   scanBudgetMs = 20_000;
   private eventCache = new Map<string, { slot: number; blockTime: number | null; events: { name: string; data: any }[] }>();
   /** All care_pool events in transactions touching `address` (newest first). Cached by signature. */
-  async listEvents(address: PublicKey, limit = 200) {
+  /** Parsed program events for txs touching `address`, newest first. `until` stops at an already-synced signature. The result's `complete` is true when every signature was parsed. */
+  async listEvents(address: PublicKey, limit = 200, o: { until?: string } = {}) {
     const parser = new EventParser(this.programId, new BorshCoder(this.program.idl as any));
-    const sigs = (await withRetry(() => this.connection.getSignaturesForAddress(address, { limit }, "confirmed"), 4)).filter((x) => !x.err);
+    const sigs = (await withRetry(() => this.connection.getSignaturesForAddress(address, { limit, ...(o.until ? { until: o.until } : {}) }, "confirmed"), 4)).filter((x) => !x.err);
     const todo = sigs.filter((x) => !this.eventCache.has(x.signature));
     const deadline = Date.now() + this.scanBudgetMs;
     for (let i = 0; i < todo.length && Date.now() < deadline; i += 4) {
@@ -333,7 +334,8 @@ export class CarePoolClient {
         // throttled: skip for now; the next scan picks it up (partial results beat a 500)
       }));
     }
-    return sigs.filter((x) => this.eventCache.has(x.signature)).map((x) => ({ signature: x.signature, ...this.eventCache.get(x.signature)! }));
+    const out = sigs.filter((x) => this.eventCache.has(x.signature)).map((x) => ({ signature: x.signature, ...this.eventCache.get(x.signature)! }));
+    return Object.assign(out, { complete: out.length === sigs.length, newest: sigs[0]?.signature as string | undefined });
   }
 
   /** Confirmed transactions never change, so parsed receipts (or "no receipt") are cached by signature. */

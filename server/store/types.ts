@@ -89,6 +89,9 @@ export interface Store {
   putOpsReceipt(r: OpsReceipt): Promise<void>;
   listOpsReceipts(limit?: number): Promise<OpsReceipt[]>;
   getCursor(key: string): Promise<string | null>;
+  /** Bulk writes used by the indexer; return how many notifications were new. */
+  putReceipts(rs: SponsorReceipt[]): Promise<void>;
+  putNotifications(ns: SponsorNotification[]): Promise<number>;
   setCursor(key: string, value: string): Promise<void>;
   name: string;
   putRun(r: RunRecord): Promise<void>;

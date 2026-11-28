@@ -15,6 +15,8 @@ export class MemoryStore implements Store {
   async listNotifications(sponsor: string, limit = 100) { return [...this.notes.values()].filter((n) => n.sponsor === sponsor).sort((a, b) => b.ts - a.ts).slice(0, limit); }
   async putOpsReceipt(r: OpsReceipt) { this.ops.set(r.id, r); }
   async listOpsReceipts(limit = 100) { return [...this.ops.values()].sort((a, b) => b.ts - a.ts).slice(0, limit); }
+  async putReceipts(rs: SponsorReceipt[]) { for (const r of rs) await this.putReceipt(r); }
+  async putNotifications(ns: SponsorNotification[]) { let n = 0; for (const x of ns) if (await this.putNotification(x)) n++; return n; }
   async getCursor(k: string) { return this.cursors.get(k) ?? null; }
   async setCursor(k: string, v: string) { this.cursors.set(k, v); }
   async putRun(r: RunRecord) { this.runs.set(r.id, r); }

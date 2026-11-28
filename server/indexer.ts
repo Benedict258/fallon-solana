@@ -23,8 +23,12 @@ export async function syncSponsor(o: { force?: boolean } = {}) {
   const s = await client.fetchSponsor(sponsor);
   if (!s) return { synced: false };
   const clinics = new Map((await client.listClinics(sponsor)).map((c) => [c.address, c.name]));
-  const txs = await client.listEvents(sponsor, 300);
+  // Cursor: only fetch transactions newer than the last fully-synced one (cold serverless instances stay fast).
+  const cursorKey = `sync:${sponsor.toBase58()}`;
+  const until = o.force ? undefined : (await store.getCursor(cursorKey).catch(() => null)) ?? undefined;
+  const txs = await client.listEvents(sponsor, 300, { until });
   let newNotes = 0, receipts = 0;
+  const notes: SponsorNotification[] = [], recs: SponsorReceipt[] = [];
   for (const tx of txs) {
     let i = 0;
     for (const ev of tx.events) {
@@ -39,7 +43,7 @@ export async function syncSponsor(o: { force?: boolean } = {}) {
             amount: n(d.amount), fee: n(d.fee), net: (BigInt(n(d.amount)) - BigInt(n(d.fee))).toString(), feeBps: s.feeBps, userApproved: d.userApproved,
             leaf: hex(d.leaf), leafIndex: d.leafIndex, receiptsRoot: hex(d.receiptsRoot), decisionDigest: hex(d.decisionDigest), ts, explorer: explorer(tx.signature),
           };
-          await store.putReceipt(r); receipts++;
+          recs.push(r); receipts++;
           note = { ...base, kind: "payment", severity: "info", title: `Paid ${fromUnits(r.amount)} USDC to ${r.clinicName ?? r.clinic.slice(0, 6)}`, body: `Clinic received ${fromUnits(r.net)}, fee ${fromUnits(r.fee)}; ${r.userApproved ? "approved by her Care Key" : "auto-paid within policy"}; receipt leaf #${r.leafIndex}.`, data: { amount: r.amount, fee: r.fee, clinic: r.clinic, leafIndex: r.leafIndex } };
           break;
         }
@@ -63,9 +67,12 @@ export async function syncSponsor(o: { force?: boolean } = {}) {
           note = { ...base, kind: "agent_policy_set", severity: "info", title: "Agent policy updated", body: `Per visit ${fromUnits(n(d.perVisitCap))}, daily ${fromUnits(n(d.dailyCap))}, auto-pay up to ${fromUnits(n(d.autoPayMax))}, ${d.allowlistLen} allowlisted clinics.` };
           break;
       }
-      if (note && (await store.putNotification(note))) newNotes++;
+      if (note) notes.push(note);
     }
   }
+  await store.putReceipts(recs);
+  newNotes = await store.putNotifications(notes);
+  if (txs.complete && txs.newest) await store.setCursor(cursorKey, txs.newest);
   return { synced: true, transactions: txs.length, receipts, newNotifications: newNotes };
 }
 
