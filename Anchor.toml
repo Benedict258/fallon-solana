@@ -7,10 +7,10 @@ resolution = true
 skip-lint = false
 
 [programs.localnet]
-care_pool = "2WNoY1QVwVgEMMTPkq35tXcY2vz6VwBo62JKWXZ5AY1D"
+care_pool = "91VUxPHsV4Z99ejN38CSRMknotje7mFZbWeP7y3Bici4"
 
 [programs.devnet]
-care_pool = "2WNoY1QVwVgEMMTPkq35tXcY2vz6VwBo62JKWXZ5AY1D"
+care_pool = "91VUxPHsV4Z99ejN38CSRMknotje7mFZbWeP7y3Bici4"
 
 [provider]
 cluster = "localnet"

@@ -23,7 +23,7 @@ use error::CareError;
 use events::*;
 use state::*;
 
-declare_id!("2WNoY1QVwVgEMMTPkq35tXcY2vz6VwBo62JKWXZ5AY1D");
+declare_id!("91VUxPHsV4Z99ejN38CSRMknotje7mFZbWeP7y3Bici4");
 
 pub const SUBSCRIPTIONS_PROGRAM_ID: Pubkey = pubkey!("De1egAFMkMWZSN5rYXRj9CAdheBamobVNubTsi9avR44");
 
