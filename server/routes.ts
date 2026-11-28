@@ -3,6 +3,8 @@
  * scripts/dev-server.ts locally. See README "API" for the contract.
  */
 import * as C from "./console";
+import * as Care from "./care";
+import { maternalFlags } from "../sdk";
 import { guard, guardStatus } from "./guard";
 import { sweepExpiredReservations } from "./agent/sweeper";
 import { publicReceipt, serviceAggregates } from "./indexer";
@@ -256,7 +258,13 @@ on("GET", "/api/clinic/:id/rules", async (_r, p) => ({ rules: await C.getClinicR
 on("POST", "/api/sponsor/setup", async (r) => C.sponsorSetup(r.body, ops));
 on("GET", "/api/sponsor/profile", async () => ({ profile: await C.getSponsorProfile() }));
 on("POST", "/api/sponsor/clinic/approve", async (r) => C.approveClinic(r.body));
-on("GET", "/api/sponsor/impact", async (r) => C.impact({ from: r.query.from, to: r.query.to }));
+on("GET", "/api/sponsor/impact", async (r) => Care.impact({ from: r.query.from, to: r.query.to }));
+on("GET", "/api/sponsor/impact/quarterly", async (r) => Care.quarterly({ year: r.query.year, quarter: r.query.quarter, format: r.query.format }));
+on("GET", "/api/sponsor/categories", async () => ({ categories: await Care.categoryStatus(), note: "Sponsor-funded care categories. The agent only pays from a category with budget left. Budgets are an off-chain ledger over the single on-chain pool." }));
+on("GET", "/api/receipts/:signature/verify", async (_r, p) => Care.verifyReceiptBySignature(p.signature));
+on("POST", "/api/ratings", async (r) => Care.submitRating(r.body));
+on("GET", "/api/clinics/reputation", async () => ({ reputation: await Care.publicReputation(), tags: Care.RATING_TAGS, kThreshold: 5 }));
+on("POST", "/api/maternal/check", async (r) => maternalFlags(r.body ?? { stage: "postpartum", symptoms: [] }));
 on("GET", "/api/enrollment/:address/receipts", async (_r, p) => C.herReceipts(new PublicKey(p.address).toBase58()));
 on("GET", "/api/enrollment/:address/shares", async (_r, p) => C.herShares(new PublicKey(p.address).toBase58()));
 

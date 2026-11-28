@@ -3,6 +3,7 @@
  * Tools are fixed functions (spec §2.2). There is no LLM in the money path: destinations come
  * from the on-chain registry, amounts from clinic-signed quotes, decisions from code.
  */
+import { categoryForRun, categoryStatus, categoryBlocker, probationBlockers, publicReputation } from "../care";
 import { quarterBlocker } from "../console";
 import { PublicKey, Transaction, ComputeBudgetProgram } from "@solana/web3.js";
 import nacl from "tweetnacl";
@@ -25,6 +26,8 @@ export interface RunInput {
   service?: string;
   location?: { lat: number; lng: number };
   preferences?: { maxDistanceKm?: number; language?: string; womanClinician?: boolean };
+  /** Sponsor-fundable care category; derived from the flag rule when omitted. */
+  careCategory?: string;
   /** If true and policy allows auto-pay, the agent pays without asking. */
   autoExecute?: boolean;
 }
@@ -130,7 +133,8 @@ export async function runNavigator(input: RunInput) {
   if (input.flag.severity === "emergency" || input.flag.ruleId === "emergency") {
     return { runId, decision: "blocked" as const, decisionReasons: ["emergency symptoms: seek urgent in-person care now; the agent does not run payments for emergencies"], candidates: [], chosen: null, steps: trace.steps, disclaimer: DISCLAIMER };
   }
-  const serviceName = input.service ?? RULE_TO_SERVICE[input.flag.ruleId] ?? "consultation";
+  const serviceName = input.service ?? RULE_TO_SERVICE[input.flag.ruleId] ?? (input.flag.ruleId.endsWith("postnatal_check") ? "follow_up" : "consultation");
+  const careCategory = categoryForRun(input.flag.ruleId, input.careCategory);
   const service = SERVICES.indexOf(serviceName as any);
   if (service < 0) throw new Error("unknown service");
 
@@ -138,6 +142,8 @@ export async function runNavigator(input: RunInput) {
   const pre = policyBlockers(enrollment, sponsor);
   const qb = await quarterBlocker(enrollment.address).catch(() => null); // sponsor rule: visits per member per quarter (agent-enforced)
   if (qb) pre.push(qb);
+  const catStatus = (await categoryStatus()).find((x) => x.category === careCategory)!;
+  if (!catStatus.funded) pre.push(`the sponsor does not fund ${catStatus.label.toLowerCase()}`);
   const loc = input.location ?? DEFAULT_LOCATION;
   const maxKm = input.preferences?.maxDistanceKm ?? 25;
 
@@ -148,8 +154,9 @@ export async function runNavigator(input: RunInput) {
       .filter((c) => !input.preferences?.language || c.entry.languages.includes(input.preferences.language))
       .filter((c) => !input.preferences?.womanClinician || c.entry.womanClinician)
       .filter((c) => !agentPolicy?.allowlist.length || agentPolicy.allowlist.includes(c.clinic))
+      .filter((c) => (c.entry.careCategories ?? ["menstrual_health"]).includes(careCategory))
       .slice(0, 8);
-  }, (r) => `${r.length} registered, active clinics offer ${serviceName} within ${maxKm} km`);
+  }, (r) => `${r.length} registered, active clinics offer ${serviceName} (${careCategory}) within ${maxKm} km`);
 
   // Agent pays for its own tools from the separate ops budget (never the care pool). Non-blocking for care.
   const toolPayment = payForTool("clinic_verification", Math.max(1, clinics.length), `run`).catch((e) => ({ error: String(e?.message ?? e).slice(0, 120) }));
@@ -179,8 +186,15 @@ export async function runNavigator(input: RunInput) {
     priceUsd: r.item.price, distanceKm: r.item.distanceKm, waitHours: r.item.waitHours, slotStart: r.item.slotStart,
     priceCheck: r.item.x.price, score: r.score, factors: r.factors,
   }));
+  // Probation (new clinics: lower caps, no auto-pay) and the category budget, precomputed for the sync checks below.
+  const dirById = new Map(clinics.map((c) => [c.entry.id, c]));
+  const probation = new Map(await Promise.all(candidates.map(async (c) => [c.clinic.directoryId, await probationBlockers(dirById.get(c.clinic.directoryId)!.entry, c.clinic.address, Number(c.priceUsd))] as const)));
+  const rep = await publicReputation().catch(() => ({} as Record<string, any>));
+  for (const c of candidates as any[]) { c.reputation = rep[c.clinic.address] ?? null; c.probation = probation.get(c.clinic.directoryId)?.probation.onProbation ?? false; }
   // Quote shopping: the best-ranked quote that also passes every policy (hers, the sponsor's agent policy, pool balance).
   const blockersFor = (c: (typeof candidates)[number]) => [
+    ...(catStatus.funded && catStatus.remainingUsd < Number(c.priceUsd) ? [`${catStatus.label} budget has ${catStatus.remainingUsd.toFixed(2)} USDC left`] : []),
+    ...(probation.get(c.clinic.directoryId)?.blockers ?? []),
     ...policyBlockers(enrollment, sponsor, BigInt(c.quote.amount)).filter((r) => !pre.includes(r)),
     ...agentPolicyBlockers(agentPolicy, BigInt(c.quote.amount), service, c.clinic.address),
   ];
@@ -209,9 +223,10 @@ export async function runNavigator(input: RunInput) {
   if (chosen && reasons.length === 0) {
     const amount = BigInt(chosen.quote.amount);
     const limit = BigInt(enrollment.autoPayThreshold) < BigInt(agentPolicy!.autoPayMax) ? BigInt(enrollment.autoPayThreshold) : BigInt(agentPolicy!.autoPayMax);
-    const auto = enrollment.payments > 0 && amount <= limit;
+    const onProbation = probation.get(chosen.clinic.directoryId)?.noAutoPay ?? false;
+    const auto = enrollment.payments > 0 && amount <= limit && !onProbation;
     decision = auto ? "auto_pay" : "needs_approval";
-    reasons.push(auto ? `amount ${fromUnits(amount)} is at or below the auto-pay limit ${fromUnits(limit)} (min of her threshold and the sponsor's auto-pay max)` : enrollment.payments === 0 ? "first payment always asks her" : `amount ${fromUnits(amount)} is above the auto-pay limit ${fromUnits(limit)}; her approval card`);
+    reasons.push(auto ? `amount ${fromUnits(amount)} is at or below the auto-pay limit ${fromUnits(limit)} (min of her threshold and the sponsor's auto-pay max)` : enrollment.payments === 0 ? "first payment always asks her" : onProbation ? "new clinic on probation: every payment needs her Care Key approval" : `amount ${fromUnits(amount)} is above the auto-pay limit ${fromUnits(limit)}; her approval card`);
     if (auto) {
       salt = randomSalt();
       tx = await buildPayTx({ quote: chosen.quote, digest, commitment: receiptCommitment(salt, enrollment.careKey, chosen.quote.nonce), sponsor });
@@ -244,11 +259,13 @@ export async function runNavigator(input: RunInput) {
     id: runId, enrollment: enrollment.address, createdAt: Date.now(), state: paid ? "paid" : decision === "needs_approval" ? "awaiting_approval" : decision === "blocked" ? "blocked" : "planned",
     flag: input.flag, shortlist: candidates.map((c) => ({ clinic: c.clinic.directoryId, quoteHash: c.quoteHash, score: c.score })), chosen: chosen && { clinic: chosen.clinic.directoryId, quoteHash: chosen.quoteHash },
     decision, decisionDigest: digest.toString("hex"), txSig: paid?.signature, steps: trace.steps,
+    careCategory, amount: chosen?.quote.amount, clinicAddress: chosen?.clinic.address, slotStart: chosen?.slotStart,
+    savingsVsMedianUsd: shopping?.savingsVsMedianUsd, reservationExpiresAt: reservation?.expiresAt,
   };
   await getStore().putRun(record).catch(() => undefined);
 
   return {
-    runId, service: serviceName, rankingVersion: RANKING_VERSION, weights: WEIGHTS,
+    runId, service: serviceName, careCategory, categoryBudget: catStatus, rankingVersion: RANKING_VERSION, weights: WEIGHTS,
     policy: {
       status: enrollment.status, perVisitCap: enrollment.perVisitCap, periodCap: enrollment.periodCap, spentInPeriod: enrollment.spentInPeriod,
       periodRemaining: enrollment.periodRemaining, autoPayThreshold: enrollment.autoPayThreshold, visitsLeft: enrollment.visitsLeft, nextNonce: enrollment.nextNonce,
@@ -318,6 +335,13 @@ export async function payWithApproval(o: { quote: SignedQuote; approval: SignedA
   const blockers = policyBlockers(enrollment, held0?.quoteHash === quoteHash(o.quote) ? { ...sponsor, paused: false, available: (BigInt(sponsor.available) + BigInt(held0.amount)).toString() } : sponsor, BigInt(o.quote.amount));
   const qb = await quarterBlocker(o.quote.enrollment).catch(() => null);
   if (qb) blockers.push(qb);
+  const run = o.runId ? await getStore().getRun(o.runId).catch(() => null) : null;
+  const cat = categoryForRun(String((run?.flag as any)?.ruleId ?? ""), run?.careCategory);
+  const ownHold = run?.state === "awaiting_approval" && run.amount ? Number(fromUnits(run.amount)) : 0;
+  const cb = await categoryBlocker(cat, Number(fromUnits(o.quote.amount)), ownHold);
+  if (cb) blockers.push(cb);
+  const entry = (await directoryWithChain()).find((d) => d.clinic === o.quote.clinic)?.entry;
+  if (entry) blockers.push(...(await probationBlockers(entry, o.quote.clinic, Number(fromUnits(o.quote.amount)))).blockers);
   if (blockers.length) throw Object.assign(new Error(blockers.join("; ")), { status: 409 });
   const chosenHash = quoteHash(o.quote);
   const digest = decisionDigest(RANKING_VERSION, o.shortlistHashes?.length ? o.shortlistHashes : [chosenHash], chosenHash);
@@ -329,7 +353,7 @@ export async function payWithApproval(o: { quote: SignedQuote; approval: SignedA
   const sig = await submit(tx);
   if (o.runId) {
     const r = await getStore().getRun(o.runId).catch(() => null);
-    if (r) await getStore().putRun({ ...r, state: "paid", txSig: sig }).catch(() => undefined);
+    if (r) await getStore().putRun({ ...r, state: "paid", txSig: sig, amount: o.quote.amount, clinicAddress: o.quote.clinic, slotStart: o.quote.slotStart }).catch(() => undefined);
   }
   return { signature: sig, explorer: explorer(sig), decisionDigest: digest.toString("hex"), unitsConsumed: sim.unitsConsumed };
 }

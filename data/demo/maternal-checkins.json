@@ -1,0 +1,11 @@
+{
+  "_note": "Demo inputs for POST /api/maternal/check (or sdk maternalFlags on device). Synthetic; not real people.",
+  "checkins": [
+    { "name": "postpartum heavy bleeding (emergency)", "input": { "stage": "postpartum", "weeks": 1, "symptoms": ["heavy_bleeding"] } },
+    { "name": "postpartum headache + vision (emergency)", "input": { "stage": "postpartum", "weeks": 2, "symptoms": ["severe_headache", "vision_changes"] } },
+    { "name": "postpartum fever + discharge (see a clinician soon)", "input": { "stage": "postpartum", "weeks": 2, "symptoms": ["foul_discharge"], "temperatureC": 38.4 } },
+    { "name": "nursing mother breast pain (soon)", "input": { "stage": "breastfeeding", "weeks": 5, "symptoms": ["breast_redness_pain"] } },
+    { "name": "six-week postnatal check (routine)", "input": { "stage": "postpartum", "weeks": 6, "symptoms": [] } },
+    { "name": "contraception while breastfeeding (routine)", "input": { "stage": "breastfeeding", "weeks": 10, "symptoms": ["contraception_question"] } }
+  ]
+}

@@ -6,7 +6,7 @@ The sponsor sees a receipt for every payment, but **never her identity or health
 
 - **Network:** Solana devnet
 - **Program ID:** `4djmQv592wKWandFK9RVigg43yo8h1MBQn3dTMPDdo2A` (`care_pool`, Anchor 1.2)
-- **Tests:** 26 Anchor tests pass on a local validator. The end-to-end script (34 steps) passes on a local validator. An earlier 26-step version passed on devnet ([docs/e2e-devnet.log](docs/e2e-devnet.log)).
+- **Tests:** 26 Anchor tests pass on a local validator. The end-to-end script (39 steps) passes on a local validator. An earlier 26-step version passed on devnet ([docs/e2e-devnet.log](docs/e2e-devnet.log)).
 - **Money:** devnet **test-USDC** (a mint we control). It has no value.
 
 > Fallon is not a diagnosis tool. Cycle flags come from simple on-device rules and only suggest seeing a clinician. If an emergency flag is raised, the agent refuses to transact and points to urgent care.
@@ -56,6 +56,21 @@ The Care Navigator runs a fixed tool pipeline. Every step is logged in a trace r
 | 4 | **Agent pays for its own tools** | `server/agent/opsbudget.ts`, `GET /api/agent/ops` | A **separate ops wallet** (`FALLON_OPS_KEY`) pays per call: `firecrawl_scrape` 0.01, `clinic_verification` 0.002, `price_guard` 0.001 test-USDC. Each call is an SPL `transferChecked` to the tool-provider wallet with a memo `fallon-ops:<tool>:x<units>:<id>`, receipted on devnet and capped daily (`FALLON_OPS_DAILY_CAP_USD`, default 1). The code refuses if the source is the care vault, and the program has no path for tools to draw on the pool. **This is not x402.** It is a plain transfer to a provider wallet we control. |
 | 5 | **Audit agent** | `server/agent/audit.ts`, `POST /api/audit/run`, cron | Reconciles on-chain receipts against agent runs and flags **duplicates** (same enrolment + clinic + service within 24 h) and **price spikes** (> 2× median with ≥ 3 samples, or > 1.5× the clinic's public list max). It auto-calls `pause_clinic` (agent-signed, **moves no money**; only the sponsor can re-activate) and notifies the sponsor. |
 
+## 3a. Care categories, ratings, rerouting and anti-fraud (off-chain, deterministic)
+
+All of this runs before the agent reserves or pays. The program's on-chain checks still apply on top. None of it needed a program upgrade.
+
+- **Sponsor-chosen care categories:** menstrual health, maternal and postnatal care (including nursing mothers), and contraception. The sponsor sets a budget per category (`POST /api/sponsor/setup {categoryBudgetsUsd}`; the demo seed is 2000/2000/1000). The agent derives the category from the flag rule and only uses clinics that serve it. It refuses when the category is unfunded or its budget (spent + held) is exhausted. `GET /api/sponsor/categories` shows the ledger. Budgets are an **off-chain ledger over the single on-chain pool**.
+- **Maternal red-flag rules** (`sdk/maternal.ts`, on device; also `POST /api/maternal/check`, which is stateless) follow WHO postnatal and POST-BIRTH warning signs and err towards escalation. Heavy bleeding, seizure, chest pain, trouble breathing, thoughts of self-harm, severe headache or vision changes (pregnancy or ≤ 6 weeks after birth), reduced fetal movement, a painful swollen calf, or fever in pregnancy all lead to **urgent care, and the agent never pays**. Infection signs, breast pain, swelling, urinary pain or low mood lead to "This is not a diagnosis. Please see a clinician" soon. The postnatal check, feeding support and contraception questions are routine. Sample inputs are in `data/demo/maternal-checkins.json`.
+- **Ratings:** after a paid visit she gives a 1–5 rating plus optional tags (`POST /api/ratings`). It is signed by her Care Key over `fallon-rating-v1:<tx>:<rating>:<tags>`, checked against her on-chain receipt, and limited to one per visit. It is stored without her enrolment or key. Clinic reputation (`GET /api/clinics/reputation`) shows averages only after 5 ratings. Candidates carry `reputation` and `probation`.
+- **Rerouting:** the audit agent pauses a clinic on a **low rating** (average < 2.5 over ≥ 5 ratings), a **price spike** or a **duplicate** (`pause_clinic`, which moves no money). It returns that clinic's live holds to the pool's available balance and notifies the sponsor with the reason. New visits automatically go to other approved, active clinics. **Funds stay in the pool**; nothing is refunded to or withdrawn by the sponsor.
+- **Anti-fraud:**
+  - single-use, revocable partner invites;
+  - every payment needs her Care Key, either a per-visit approval or the auto-pay threshold she signed on-chain; first payments and probation clinics always ask;
+  - clinic onboarding requires a **licence** (number, issuer, country, expiry), checked by a **simulated** registry check (format and expiry only);
+  - new clinics start on **probation**: 30 days and 10 paid visits, a 15 USDC per-visit cap, a 40 USDC/day cap, and no auto-pay;
+  - the audit agent flags a **sudden spike of first-time members** at one clinic (≥ 5 in 24 h and > 3× its prior daily average). It flags for review and does not pause.
+
 ## 4. Receipts and notifications (sponsor)
 
 - **On-chain events:** `PoolFunded`, `PoolPaused`, `AgentPolicySet`, `QuoteReserved`, `ReservationReleased {reason: 0 paid, 1 expired, 2 declined via agent, 3 declined by her}`, `PaymentReceipt`, `ClinicPaused`. All carry `ts`.
@@ -94,6 +109,12 @@ The Care Navigator runs a fixed tool pipeline. Every step is logged in a trace r
 | Visits per member per quarter (sponsor rule) | **Agent-enforced (off-chain, deterministic)** from on-chain receipts for her enrolment. Her on-chain enrolment cap (`max_visits_per_period`) still applies. Moving the quarterly rule into `AgentPolicy` needs a program upgrade, which is deferred because devnet SOL is short |
 | Console records (invites, clinic applications, quote rules, sponsor profile, roles) | **Implemented** in the store (`console_docs` table for Supabase). With the memory store they reset when a serverless instance restarts |
 | Self-registered clinics | Registered on-chain by the sponsor's approval. Their quote key is **generated and held by the server (simulated clinic)** |
+| Care categories and budgets | **Implemented, off-chain ledger** over the one on-chain pool. On-chain the program sees only service classes |
+| Ratings, reputation, low-rating pause and reroute | **Implemented** (ratings Care-Key-signed and checked against on-chain receipts; the pause is a real `pause_clinic` tx) |
+| Maternal red-flag rules | **Implemented**, deterministic, not a diagnosis |
+| Clinic licence check | **Simulated** (format and expiry only; no registry call) |
+| Probation caps | **Implemented, agent-enforced** (off-chain) |
+| Impact metrics | **Implemented**. Savings, categories, red flags and time-to-visit come from visit records on this server (memory store until Supabase is connected) |
 | Console auth | **None in the demo**: console and sponsor endpoints are open. `GET /me` is for UI routing, not access control |
 | Subscriptions / token-delegation funding | **Roadmap only**: rejected on-chain (`InvalidPolicy`) in this version |
 
@@ -156,7 +177,12 @@ Base URL: `/api`. Request and response bodies are JSON. Amounts are in base unit
 | `POST /clinic/:id/rules` · `GET /clinic/:id/rules` | Clinic auto-quote rules (price per service, lead time, auto-quote on or off) used when signing quotes |
 | `POST /sponsor/setup` · `GET /sponsor/profile` | Sponsor first-time setup: programme name, intermediary, contact, **visits per member per quarter**, optional agent policy and first deposit |
 | `POST /sponsor/clinic/approve` | Approve an application: register on-chain (simulated attestation) and add to the agent allowlist |
-| `GET /sponsor/impact?from=&to=` | Period-filtered, k-gated impact report |
+| `GET /sponsor/impact?from=&to=` | Impact metrics, hidden under 5: visits paid, red flags caught early, emergency redirects, median hours from check-in to visit, follow-up rate, average rating, quote-shopping savings, spend per care category and per service, and the public receipt-verify link |
+| `GET /sponsor/impact/quarterly?year=&quarter=[&format=csv]` | Quarterly impact report export |
+| `GET /sponsor/categories` | Care category budgets: budget, spent, held, remaining |
+| `GET /receipts/:signature/verify` | **Public** receipt verification (Merkle proof against the on-chain root) |
+| `POST /ratings` · `GET /clinics/reputation` | Her Care-Key-signed visit rating (one per paid visit) / k-gated clinic reputation |
+| `POST /maternal/check` | Deterministic maternal red-flag rules (stateless; the same code runs on device) |
 | `GET /enrollment/:address/receipts` · `GET /enrollment/:address/shares` | Her receipts (from on-chain events) and her data shares (active, released, revoked) |
 | `POST /demo/heal` · `POST /demo/carekey` | Demo helpers |
 
@@ -180,7 +206,7 @@ Prerequisites: Node 20+, Rust, Solana CLI 2.x, Anchor 1.2.
 ```bash
 npm install && npm --prefix app install
 anchor build && npm test                 # 26 program tests on a local validator
-npm run e2e                              # boots solana-test-validator, seeds, runs 34 steps
+npm run e2e                              # boots solana-test-validator, seeds, runs 39 steps
 E2E_RPC=devnet npm run e2e               # same against devnet using .env.local
 
 # devnet: seed (idempotent) then run API + app

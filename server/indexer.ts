@@ -10,7 +10,7 @@ import { chain, explorer } from "./env";
 import { getStore, type SponsorNotification, type SponsorReceipt } from "./store";
 
 const RELEASE_REASON = ["paid", "expired", "declined (agent)", "declined (her Care Key)"];
-const PAUSE_REASON = ["manual", "price spike", "duplicate charge", "unreconciled receipt"];
+const PAUSE_REASON = ["manual", "price spike", "duplicate charge", "low patient rating"];
 const hex = (b: any) => Buffer.from(b).toString("hex");
 const n = (x: any) => (typeof x === "bigint" ? x.toString() : x?.toString?.() ?? String(x));
 
@@ -54,7 +54,7 @@ export async function syncSponsor(o: { force?: boolean } = {}) {
           note = { ...base, kind: "pool_funded", severity: "info", title: `Pool topped up by ${fromUnits(n(d.amount))} USDC`, body: `Total funded ${fromUnits(n(d.totalFunded))}. Funds are committed to care.`, data: { amount: n(d.amount), funder: n(d.funder) } };
           break;
         case "clinicPaused":
-          note = { ...base, kind: "clinic_paused", severity: "warning", title: `Clinic paused${d.byAgent ? " by the audit agent" : ""}`, body: `${clinics.get(n(d.clinic)) ?? n(d.clinic)}: ${PAUSE_REASON[d.reason] ?? d.reason}. No money moved. Re-activate from the sponsor console after review.`, data: { clinic: n(d.clinic), reason: PAUSE_REASON[d.reason] } };
+          note = { ...base, kind: "clinic_paused", severity: "warning", title: `Clinic paused${d.byAgent ? " by the audit agent" : ""}`, body: `${clinics.get(n(d.clinic)) ?? n(d.clinic)}: ${PAUSE_REASON[d.reason] ?? d.reason}. No money moved: funds stay in the pool and nothing is refunded or withdrawn. New visits now go to other approved clinics. Re-activate from the sponsor console after review.`, data: { clinic: n(d.clinic), reason: PAUSE_REASON[d.reason] } };
           break;
         case "poolPaused":
           note = { ...base, kind: "pool_paused", severity: d.paused ? "warning" : "info", title: d.paused ? "Pool paused" : "Pool resumed", body: d.paused ? "No new reservations or payments; already-reserved visits can still settle until they expire." : "New reservations and payments allowed again." };

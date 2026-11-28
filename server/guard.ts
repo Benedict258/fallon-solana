@@ -25,6 +25,8 @@ export const RULES: Record<string, Rule> = {
   "POST /api/audit/run": { cls: "audit", perIpPerHour: 6, spends: true },
   "POST /api/ingest/firecrawl": { cls: "firecrawl", perIpPerHour: 5, spends: true },
   "POST /api/insights": { cls: "llm", perIpPerHour: 30 },
+  "POST /api/ratings": { cls: "rating", perIpPerHour: 20 },
+  "POST /api/maternal/check": { cls: "write", perIpPerHour: 60 },
   "POST /api/clinic/:id/quote": { cls: "write", perIpPerHour: 60 },
   "POST /api/demo/carekey": { cls: "write", perIpPerHour: 30 },
   "POST /api/sponsor/treasury/submit": { cls: "spend", perIpPerHour: 10, spends: true },

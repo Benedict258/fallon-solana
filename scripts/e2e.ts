@@ -56,6 +56,9 @@ async function main() {
   await runSeed({ log: (s) => console.log(`  seed: ${s}`) });
   process.env.QUIET = "1";
   process.env.FALLON_LOW_BALANCE_USD ??= "6000"; // force the treasury alert path in the e2e
+  process.env.FALLON_AUDIT_MIN_RATINGS ??= "1"; // test only: production keeps 5 (k-anonymity)
+  process.env.FALLON_AUDIT_NEW_MEMBER_SPIKE ??= "1"; // test only: trigger the new-member spike flag
+  process.env.FALLON_GUARD ??= "off"; // rate limits are tested separately
   const { startServer } = await import("./dev-server");
   const srv = await startServer(PORT);
   try {
@@ -238,20 +241,81 @@ async function flow() {
   ok("sponsor rule: visits per member per quarter blocks the agent", capped.decisionReasons.find((r: string) => r.includes("quarterly")));
 
   // 19. clinic self-registration -> quote rules -> sponsor approval (on-chain register + allowlist) -> agent uses it
-  const reg = await post("/api/clinic/register", { name: "Sunrise Family Clinic", city: "Minna", country: "NG", services: ["consultation", "follow_up"], listPrices: { consultation: [6, 12] }, contactEmail: "desk@sunrise.example" });
+  const noLic = await post("/api/clinic/register", { name: "Unlicensed Clinic", services: ["consultation"] });
+  await expectErr(post("/api/sponsor/clinic/approve", { id: noLic.id }), "licence check failed");
+  const reg = await post("/api/clinic/register", { name: "Sunrise Family Clinic", city: "Minna", country: "NG", services: ["consultation", "follow_up"], listPrices: { consultation: [6, 12] }, contactEmail: "desk@sunrise.example", careCategories: ["menstrual_health", "maternal_postnatal"], licence: { number: "NG-MDCN-DEMO-0099", issuer: "Demo licensing body (simulated)", country: "NG", expires: "2028-06-30" } });
   await post(`/api/clinic/${reg.id}/rules`, { prices: { consultation: 7 }, autoQuote: true, slotLeadHours: 4 });
   const appr = await post("/api/sponsor/clinic/approve", { id: reg.id });
-  assert(appr.clinic && appr.allowlist.added, `approve: ${JSON.stringify(appr)}`);
+  assert(appr.clinic && appr.allowlist.added && appr.verification.ok, `approve: ${JSON.stringify(appr)}`);
   const run4 = await post("/api/agent/run", { enrollment, flag: { ruleId: "long_cycles", label: "check-up", severity: "routine" }, service: "consultation" });
   const sun = run4.candidates.find((c: any) => c.clinic.directoryId === reg.id);
-  assert(sun && sun.priceUsd === 7, `new clinic quoted with its rules: ${JSON.stringify(run4.candidates.map((c: any) => [c.clinic.directoryId, c.priceUsd]))}`);
+  assert(sun && sun.priceUsd === 7 && sun.probation === true, `new clinic quoted with its rules: ${JSON.stringify(run4.candidates.map((c: any) => [c.clinic.directoryId, c.priceUsd, c.probation]))}`);
+  assert(run4.chosen.clinic.directoryId === reg.id && run4.decision === "needs_approval" && run4.decisionReasons.some((r: string) => r.includes("probation")), `probation forces her approval: ${run4.decision} ${run4.decisionReasons}`);
   if (run4.chosen?.quote && run4.reservation) await post("/api/agent/decline", { enrollment, nonce: run4.chosen.quote.nonce });
-  ok("clinic onboarding: register, quote rules, sponsor approval, agent quotes it", { clinic: appr.clinic, register: appr.register, quotedUsd: sun.priceUsd, decision: run4.decision });
+  ok("clinic onboarding: licence check (simulated), quote rules, approval, probation (no auto-pay)", { clinic: appr.clinic, register: appr.register, quotedUsd: sun.priceUsd, decision: run4.decision });
 
   // 20. role lookup at sign-in
   const roles = await Promise.all([get("/api/me?email=desk@sunrise.example"), get("/api/me?email=fund@campus.example"), get(`/api/me?wallet=${cfg.intermediary}`), get("/api/me?email=someone@example.com")]);
   assert(roles.map((r: any) => r.primary).join() === "clinic,sponsor,partner,member", `roles ${roles.map((r: any) => r.primary)}`);
   ok("role lookup at sign-in", roles.map((r: any) => r.primary));
+
+  // 21. maternal red-flag rules (deterministic, conservative) and care categories
+  const mEm = await post("/api/maternal/check", { stage: "postpartum", weeks: 2, symptoms: ["heavy_bleeding"] });
+  assert(mEm.emergency && mEm.flags[0].advice.includes("emergency"), "maternal emergency");
+  const mPe = await post("/api/maternal/check", { stage: "postpartum", weeks: 3, symptoms: ["severe_headache"] });
+  assert(mPe.emergency, "pre-eclampsia signs escalate");
+  const mInf = await post("/api/maternal/check", { stage: "postpartum", weeks: 2, symptoms: ["foul_discharge"], temperatureC: 38.4 });
+  assert(!mInf.emergency && mInf.flags[0].severity === "soon" && mInf.flags[0].advice.startsWith("This is not a diagnosis. Please see a clinician"), "infection -> see a clinician");
+  const mCon = await post("/api/maternal/check", { stage: "breastfeeding", weeks: 10, symptoms: ["contraception_question"] });
+  assert(mCon.flags[0].careCategory === "contraception", "contraception category");
+  const emRun = await post("/api/agent/run", { enrollment, flag: { ruleId: mEm.flags[0].code, severity: "emergency" } });
+  assert(emRun.decision === "blocked" && !emRun.reservation, "maternal emergency never pays");
+  ok("maternal red-flag rules: emergency -> urgent care, infection -> see a clinician, contraception routed", { emergency: mEm.flags.map((f: any) => f.code), soon: mInf.flags.map((f: any) => f.code) });
+
+  const cats = (await get("/api/sponsor/categories")).categories;
+  assert(cats.length === 3 && cats.every((c: any) => c.funded), "three funded categories");
+  const mRun = await post("/api/agent/run", { enrollment, flag: { ruleId: mInf.flags[0].code, label: mInf.flags[0].label, severity: "soon" }, service: "consultation" });
+  assert(mRun.careCategory === "maternal_postnatal" && mRun.candidates.length && mRun.candidates.every((c: any) => ["demo-clinic-a", "demo-clinic-c", reg.id].includes(c.clinic.directoryId)), `maternal run only uses maternal clinics: ${mRun.candidates.map((c: any) => c.clinic.directoryId)}`);
+  if (mRun.reservation) await post("/api/agent/decline", { enrollment, nonce: mRun.chosen.quote.nonce });
+  await post("/api/sponsor/setup", { categoryBudgetsUsd: { menstrual_health: 2000, maternal_postnatal: 2000, contraception: 0 } });
+  const cRun = await post("/api/agent/run", { enrollment, flag: { ruleId: "contraception_counselling", severity: "routine" } });
+  assert(cRun.decision === "blocked" && cRun.decisionReasons.some((r: string) => r.includes("does not fund contraception")), `unfunded category: ${cRun.decisionReasons}`);
+  await post("/api/sponsor/setup", { categoryBudgetsUsd: { menstrual_health: 1, maternal_postnatal: 2000, contraception: 1000 } });
+  const bRun = await post("/api/agent/run", { enrollment, flag: { ruleId: "long_cycles", severity: "routine" }, service: "consultation" });
+  assert(bRun.decision === "blocked" && bRun.decisionReasons.some((r: string) => r.includes("budget has")), `category budget: ${bRun.decisionReasons}`);
+  await post("/api/sponsor/setup", { categoryBudgetsUsd: { menstrual_health: 2000, maternal_postnatal: 2000, contraception: 1000 } });
+  ok("sponsor-chosen categories: maternal visits only at maternal clinics; unfunded and exhausted budgets block", cats.map((c: any) => `${c.category}:${c.budgetUsd}`));
+
+  // 22. ratings: one per paid visit, signed by her Care Key; low rating -> audit pauses + reroutes
+  const msg = (sig: string, rating: number, tags: string[]) => Buffer.from(`fallon-rating-v1:${sig}:${rating}:${[...tags].sort().join(",")}`);
+  const rSig = (rating: number, tags: string[]) => Buffer.from(nacl.sign.detached(msg(paid.signature, rating, tags), care.secretKey)).toString("base64");
+  await expectErr(post("/api/ratings", { signature: paid.signature, careKey, rating: 1, tags: ["rude"], careKeySignature: rSig(5, []) }), "signed by her Care Key");
+  const rated = await post("/api/ratings", { signature: paid.signature, careKey, rating: 1, tags: ["rude", "long_wait"], careKeySignature: rSig(1, ["rude", "long_wait"]) });
+  await expectErr(post("/api/ratings", { signature: paid.signature, careKey, rating: 1, tags: ["rude", "long_wait"], careKeySignature: rSig(1, ["rude", "long_wait"]) }), "already rated");
+  const repu = await get("/api/clinics/reputation");
+  assert(repu.reputation[rated.clinic].avg === null && repu.reputation[rated.clinic].count === "<5", "reputation k-gated");
+  ok("rating: one per visit, Care-Key signed, stored without identity; public average hidden under 5", { clinic: rated.clinic });
+  const audit2 = await post("/api/audit/run", {});
+  const low = audit2.actions.find((a: any) => a.reason === "low_rating");
+  assert(low && low.pauseClinic === rated.clinic, `low rating pause: ${JSON.stringify(audit2.actions)}`);
+  assert(audit2.findings.some((f: any) => f.kind === "new_member_spike"), "new member spike flag");
+  const rr = await post("/api/agent/run", { enrollment, flag: { ruleId: "long_cycles", severity: "routine" }, service: "consultation" });
+  assert(rr.candidates.every((c: any) => c.clinic.address !== rated.clinic) && rr.chosen, `rerouted: ${rr.candidates.map((c: any) => c.clinic.directoryId)}`);
+  if (rr.reservation) await post("/api/agent/decline", { enrollment, nonce: rr.chosen.quote.nonce });
+  const notes2 = (await get("/api/sponsor/notifications")).notifications;
+  assert(notes2.some((n: any) => n.title === "Visits rerouted" && n.body.includes("nothing is refunded or withdrawn")), "reroute notification");
+  await post("/api/sponsor/clinic", { clinic: rated.clinic, active: true });
+  ok("audit: low rating paused the clinic, new visits rerouted, sponsor notified (funds stay in pool); new-member spike flagged", { paused: low.explorer, reroutedTo: rr.chosen.clinic.directoryId });
+
+  // 23. impact metrics, quarterly export, public receipt verify link
+  const im = await get("/api/sponsor/impact");
+  for (const k of ["visitsPaid", "redFlagsCaughtEarly", "medianHoursCheckInToVisit", "followUpRatePct", "averageRating", "quoteShoppingSavingsUsd", "spendPerCareCategory", "receiptVerify"]) assert(k in im, `impact metric ${k}`);
+  assert(im.averageRating === null && im.visitsPaid === "<5", "impact k-gated");
+  const qcsv = await (await fetch(BASE + "/api/sponsor/impact/quarterly?format=csv")).text();
+  assert(qcsv.startsWith("metric,value") && qcsv.includes("red_flags_caught_early"), "quarterly csv");
+  const vr = await get(`/api/receipts/${paid.signature}/verify`);
+  assert(vr.found && vr.valid, `public verify: ${JSON.stringify(vr)}`);
+  ok("impact metrics (k-gated), quarterly CSV export, public receipt verify link", { verify: im.receiptVerify.link, quarter: qcsv.split("\n")[2] });
   void receiptLeaf;
 }
 async function expectErr(p: Promise<unknown>, text: string) {

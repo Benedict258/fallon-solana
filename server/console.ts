@@ -4,6 +4,7 @@
  * Nothing here moves pool money; on-chain writes are clinic registration (sponsor-signed, demo key)
  * and agent-policy allowlist updates.
  */
+import { CATEGORY_IDS, PROBATION, verifyLicence } from "./care";
 import { createHmac, randomBytes } from "crypto";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { sha256 } from "@noble/hashes/sha256";
@@ -107,6 +108,9 @@ export interface ClinicApplication {
   status: "pending" | "approved" | "rejected"; createdAt: number; approvedAt?: number;
   /** Demo: the server generates and holds the clinic's quote key (simulated clinic). Production: the clinic holds it. */
   quoteSecret?: string; quoteKey?: string; clinic?: string; registerTx?: string;
+  careCategories: string[];
+  licence?: { number: string; issuer: string; country: string; expires: string };
+  verification?: { ok: boolean; reasons: string[]; method: string; at: number };
 }
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32);
 export async function registerClinicApplication(b: any) {
@@ -120,6 +124,8 @@ export async function registerClinicApplication(b: any) {
   const app: ClinicApplication = {
     id, name: name.slice(0, 32), city: String(b?.city ?? ""), country: String(b?.country ?? ""), lat: num(b?.lat), lng: num(b?.lng),
     languages: (b?.languages ?? ["en"]).map(String), services, listPrices: b?.listPrices ?? {}, payoutWallet: b?.payoutWallet, contactEmail: b?.contactEmail, sourceUrl: b?.sourceUrl,
+    careCategories: (Array.isArray(b?.careCategories) && b.careCategories.length ? b.careCategories : ["menstrual_health"]).map(String).filter((c: string) => CATEGORY_IDS.includes(c as any)),
+    licence: b?.licence ? { number: String(b.licence.number ?? ""), issuer: String(b.licence.issuer ?? ""), country: String(b.licence.country ?? "").toUpperCase(), expires: String(b.licence.expires ?? "") } : undefined,
     status: "pending", createdAt: now(), quoteSecret: Buffer.from(kp.secretKey).toString("base64"), quoteKey: kp.publicKey.toBase58(),
   };
   await getStore().putDoc("clinic_application", id, app);
@@ -136,6 +142,11 @@ export async function approveClinic(b: any) {
   const app = await getStore().getDoc<ClinicApplication>("clinic_application", id);
   if (!app) throw bad("unknown clinic application", 404);
   if (app.status === "approved") return { id, already: true, clinic: app.clinic };
+  const verification = { ...verifyLicence(app.licence), at: now() };
+  if (!verification.ok) {
+    await getStore().putDoc("clinic_application", id, { ...app, verification });
+    throw Object.assign(new Error(`licence check failed: ${verification.reasons.join("; ")}`), { status: 422, extra: { code: "licence_check_failed", verification } });
+  }
   const { env, client, sponsor } = chain();
   const qk = Keypair.fromSecretKey(Buffer.from(app.quoteSecret!, "base64"));
   const payout = app.payoutWallet ? new PublicKey(app.payoutWallet) : Keypair.fromSeed(sha256(Buffer.concat([Buffer.from(qk.secretKey.slice(0, 32)), Buffer.from("payout")]))).publicKey;
@@ -146,7 +157,7 @@ export async function approveClinic(b: any) {
     verifiedUntil: now() + Number(b?.verifiedDays ?? 365) * 86400, verificationRef,
   })], [env.sponsorAuthority]);
   client.clinicHints.push(clinic);
-  const done: ClinicApplication = { ...app, status: "approved", approvedAt: now(), clinic: clinic.toBase58(), registerTx: sig };
+  const done: ClinicApplication = { ...app, status: "approved", approvedAt: now(), clinic: clinic.toBase58(), registerTx: sig, verification };
   await getStore().putDoc("clinic_application", id, done);
   let allowlist: { added: boolean; signature?: string; note?: string } = { added: false };
   const p = await client.fetchAgentPolicy(sponsor);
@@ -161,7 +172,7 @@ export async function approveClinic(b: any) {
       allowlist = { added: true, signature: s2 };
     }
   }
-  return { id, clinic: clinic.toBase58(), register: explorer(sig), allowlist, attestation: "simulated (verified_until + verification_ref on the clinic account)" };
+  return { id, clinic: clinic.toBase58(), register: explorer(sig), allowlist, verification, probation: { ...PROBATION(), note: "New clinics start on probation: lower caps and no auto-pay (her Care Key approves every visit) until both the period and the visit count are met." }, attestation: "simulated (verified_until + verification_ref on the clinic account)" };
 }
 export interface ClinicRules { clinicId: string; prices: Record<string, number>; autoQuote: boolean; slotLeadHours?: number; maxPerDay?: number; updatedAt: number }
 export async function setClinicRules(clinicId: string, b: any) {
@@ -180,7 +191,7 @@ export const getClinicRules = (clinicId: string) => getStore().getDoc<ClinicRule
 // ───────── sponsor first-time setup / profile (incl. visits per member per quarter) ─────────
 export interface SponsorProfile {
   programName: string; intermediaryName?: string; contactEmail?: string; adminWallet?: string;
-  visitsPerMemberPerQuarter?: number | null; createdAt: number; updatedAt: number;
+  visitsPerMemberPerQuarter?: number | null; categoryBudgetsUsd?: Record<string, number>; createdAt: number; updatedAt: number;
 }
 export async function getSponsorProfile() { return getStore().getDoc<SponsorProfile>("sponsor_profile", chain().sponsor.toBase58()); }
 export async function sponsorSetup(b: any, ops: { deposit(a: bigint): Promise<any>; setAgentPolicy(p: any): Promise<any> }) {
@@ -192,6 +203,7 @@ export async function sponsorSetup(b: any, ops: { deposit(a: bigint): Promise<an
   const profile: SponsorProfile = {
     programName: String(b?.programName ?? prev?.programName ?? "Care programme").slice(0, 80), intermediaryName: b?.intermediaryName ?? prev?.intermediaryName,
     contactEmail: b?.contactEmail ?? prev?.contactEmail, adminWallet: b?.adminWallet ?? prev?.adminWallet, visitsPerMemberPerQuarter: vpq ?? null,
+    categoryBudgetsUsd: b?.categoryBudgetsUsd ? Object.fromEntries(Object.entries(b.categoryBudgetsUsd).filter(([k]) => CATEGORY_IDS.includes(k as any)).map(([k, v]) => [k, Math.max(0, Number(v) || 0)])) : prev?.categoryBudgetsUsd,
     createdAt: prev?.createdAt ?? now(), updatedAt: now(),
   };
   await getStore().putDoc("sponsor_profile", sponsor.toBase58(), profile);
@@ -216,31 +228,6 @@ export async function quarterBlocker(enrollment: string): Promise<string | null>
   if (!p?.visitsPerMemberPerQuarter) return null;
   const n = await visitsThisQuarter(enrollment);
   return n >= p.visitsPerMemberPerQuarter ? `quarterly visit limit reached (${n}/${p.visitsPerMemberPerQuarter} this quarter, sponsor rule)` : null;
-}
-
-// ───────── impact report (period filter, k-gated) ─────────
-export async function impact(q: { from?: string; to?: string }) {
-  await syncSponsor().catch(() => undefined);
-  const toTs = (v?: string) => (v ? Math.floor(new Date(v).getTime() / 1000) : undefined);
-  const from = toTs(q.from) ?? 0, to = toTs(q.to) ?? now() + 1;
-  if (Number.isNaN(from) || Number.isNaN(to)) throw bad("from/to must be ISO dates");
-  const all = await getStore().listReceipts(chain().sponsor.toBase58());
-  const rows = all.filter((r) => r.ts >= from && r.ts < to);
-  const runs = (await getStore().listRuns(1000)).filter((r) => r.createdAt / 1000 >= from && r.createdAt / 1000 < to);
-  const savings = runs.map((r: any) => r.shopping?.savingsVsMedianUsd).filter((x: any) => typeof x === "number");
-  const big = rows.length >= K_MIN;
-  return {
-    period: { from: new Date(from * 1000).toISOString(), to: new Date(Math.min(to, now()) * 1000).toISOString() }, kThreshold: K_MIN,
-    visitsPaid: kGate(rows.length),
-    paidUsd: big ? rows.reduce((a, r) => a + Number(fromUnits(r.amount)), 0) : null,
-    feesUsd: big ? rows.reduce((a, r) => a + Number(fromUnits(r.fee)), 0) : null,
-    avgVisitUsd: big ? rows.reduce((a, r) => a + Number(fromUnits(r.amount)), 0) / rows.length : null,
-    approvedByHer: kGate(rows.filter((r) => r.userApproved).length), autoPaid: kGate(rows.filter((r) => !r.userApproved).length),
-    clinicsUsed: kGate(new Set(rows.map((r) => r.clinic)).size),
-    categories: serviceAggregates(rows),
-    savingsVsMedianUsd: savings.length >= K_MIN ? savings.reduce((a: number, b: number) => a + b, 0) : null,
-    note: "Aggregates only; values hidden when fewer than 5 payments. Savings come from agent runs on this server.",
-  };
 }
 
 // ───────── her receipts and active shares ─────────
