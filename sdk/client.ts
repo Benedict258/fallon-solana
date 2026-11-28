@@ -19,8 +19,10 @@ export interface SponsorView {
   address: string; authority: string; intermediary: string; name: string;
   allowedServices: number; maxPerVisit: string; maxPerPeriod: string; maxVisitsPerPeriod: number; periodSecs: number;
   feeBps: number; fundingMode: "vault" | "delegation"; paused: boolean;
-  /** Vault funds reserved for active women's period caps (not withdrawable). */
-  reserved: string; withdrawNoticeSecs: number; pendingWithdraw: string; withdrawUnlockAt: number;
+  /** Vault funds held by live per-visit reservations (not withdrawable). */
+  reserved: string;
+  /** Vault balance minus reserved: what the sponsor can withdraw now and what new visits can use. */
+  unreserved: string;
   totalFunded: string; totalPaid: string; totalFees: string; payments: number;
   enrolled: number; activeEnrollments: number; clinics: number;
   byService: { service: string; count: number; amount: string }[];
@@ -70,6 +72,7 @@ export class CarePoolClient {
   poolOf(sponsor: PublicKey) { return P.poolPda(sponsor, this.programId); }
   enrollmentOf(sponsor: PublicKey, careKey: PublicKey) { return P.enrollmentPda(sponsor, careKey, this.programId); }
   clinicOf(sponsor: PublicKey, quoteKey: PublicKey) { return P.clinicPda(sponsor, quoteKey, this.programId); }
+  reservationOf(enrollment: PublicKey, nonce: bigint | string | number) { return P.reservationPda(enrollment, nonce, this.programId); }
   /** The sponsor's recurring delegation to our pool PDA (delegation mode). */
   delegationOf(sponsorAuthority: PublicKey) {
     const sa = subscriptionAuthorityPda(sponsorAuthority, this.mint);
@@ -87,7 +90,7 @@ export class CarePoolClient {
     return this.program.methods.mintTestUsdc(bn(amount)).accountsPartial({ payer, recipient, config: this.config, mint: this.mint, recipientAta: P.ata(recipient, this.mint) }).instruction();
   }
   private policyArg(p: SponsorPolicyInput) {
-    return { allowedServices: p.allowedServices, maxPerVisit: bn(p.maxPerVisit), maxPerPeriod: bn(p.maxPerPeriod), maxVisitsPerPeriod: p.maxVisitsPerPeriod, periodSecs: bn(p.periodSecs), feeBps: p.feeBps, withdrawNoticeSecs: bn(p.withdrawNoticeSecs ?? 7 * 86400) };
+    return { allowedServices: p.allowedServices, maxPerVisit: bn(p.maxPerVisit), maxPerPeriod: bn(p.maxPerPeriod), maxVisitsPerPeriod: p.maxVisitsPerPeriod, periodSecs: bn(p.periodSecs), feeBps: p.feeBps };
   }
   createSponsor(authority: PublicKey, o: { name: string; intermediary: PublicKey; fundingMode: number; policy: SponsorPolicyInput }) {
     const sponsor = this.sponsorOf(authority);
@@ -103,13 +106,31 @@ export class CarePoolClient {
   fund(funder: PublicKey, sponsor: PublicKey, amount: bigint) {
     return this.program.methods.fund(bn(amount)).accountsPartial({ funder, funderAta: P.ata(funder, this.mint), sponsor, vault: this.vaultOf(sponsor) }).instruction();
   }
-  /** Announce a withdrawal of unreserved funds (0 cancels). Executable after the notice period. */
-  requestWithdraw(authority: PublicKey, amount: bigint) {
-    return this.program.methods.requestWithdraw(bn(amount)).accountsPartial({ authority, sponsor: this.sponsorOf(authority) }).instruction();
-  }
-  withdraw(authority: PublicKey) {
+  /** Sponsor takes back unspent, unreserved funds (any time). */
+  withdrawUnreserved(authority: PublicKey, amount: bigint) {
     const sponsor = this.sponsorOf(authority);
-    return this.program.methods.withdraw().accountsPartial({ authority, sponsor, vault: this.vaultOf(sponsor), authorityAta: P.ata(authority, this.mint) }).instruction();
+    return this.program.methods.withdrawUnreserved(bn(amount)).accountsPartial({ authority, sponsor, vault: this.vaultOf(sponsor), authorityAta: P.ata(authority, this.mint) }).instruction();
+  }
+  /** Agent accepts a signed quote and holds its amount in the vault (before the approval card). Returns [ed25519 ix, reserve ix]. */
+  async reserveQuote(agent: PublicKey, q: SignedQuote): Promise<TransactionInstruction[]> {
+    const enrollment = new PublicKey(q.enrollment), sponsor = new PublicKey(q.sponsor);
+    const ix = await this.program.methods
+      .reserveQuote({ nonce: bn(q.nonce), amount: bn(q.amount), service: q.service, slotStart: bn(q.slotStart), quoteExpiresAt: bn(q.expiresAt) })
+      .accountsPartial({ agent, config: this.config, mint: this.mint, sponsor, vault: this.vaultOf(sponsor), enrollment, clinic: new PublicKey(q.clinic), reservation: this.reservationOf(enrollment, q.nonce), instructions: SYSVAR_INSTRUCTIONS_PUBKEY })
+      .instruction();
+    return [quoteEd25519Ix(q), ix];
+  }
+  /** Release a reservation: anyone after expiry; the agent (she declined) or her Care Key before. Rent returns to the agent. */
+  async releaseReservation(releaser: PublicKey, sponsor: PublicKey, enrollment: PublicKey, nonce: bigint | string | number) {
+    const cfg = await this.program.account.config.fetch(this.config);
+    return this.program.methods.releaseReservation()
+      .accountsPartial({ releaser, config: this.config, sponsor, enrollment, reservation: this.reservationOf(enrollment, nonce), rentReceiver: cfg.agent })
+      .instruction();
+  }
+  async fetchReservation(enrollment: PublicKey, nonce: bigint | string | number) {
+    const addr = this.reservationOf(enrollment, nonce);
+    const r = await this.program.account.reservation.fetchNullable(addr);
+    return r && { address: addr.toBase58(), sponsor: r.sponsor.toBase58(), enrollment: r.enrollment.toBase58(), clinic: r.clinic.toBase58(), nonce: s(r.nonce), amount: s(r.amount), quoteHash: hex(r.quoteHash), expiresAt: r.expiresAt.toNumber() };
   }
   registerClinic(authority: PublicKey, o: { quoteKey: PublicKey; payout: PublicKey; name: string; services: number; verifiedUntil: number; verificationRef: Uint8Array }) {
     const sponsor = this.sponsorOf(authority);
@@ -141,6 +162,8 @@ export class CarePoolClient {
    */
   async payClinic(o: {
     agent: PublicKey; sponsor: SponsorView; quote: SignedQuote; approval?: SignedApproval | null;
+    /** true when reserve_quote was called for this quote earlier (approval path). */
+    reserved?: boolean;
     decisionDigest?: Uint8Array; receiptCommitment: Uint8Array; feeTreasury: PublicKey; sponsorAuthority: PublicKey;
   }): Promise<TransactionInstruction[]> {
     const q = o.quote;
@@ -169,7 +192,8 @@ export class CarePoolClient {
         agent: o.agent, config: this.config, mint: this.mint, sponsor, pool: this.poolOf(sponsor),
         vault: delegationMode ? null : this.vaultOf(sponsor),
         enrollment: new PublicKey(q.enrollment), clinic: new PublicKey(q.clinic), clinicAta: new PublicKey(q.payeeAta),
-        feeAta: P.ata(o.feeTreasury, this.mint), instructions: SYSVAR_INSTRUCTIONS_PUBKEY, tokenProgram: TOKEN_PROGRAM_ID,
+        feeAta: P.ata(o.feeTreasury, this.mint), reservation: o.reserved ? this.reservationOf(new PublicKey(q.enrollment), q.nonce) : null,
+        instructions: SYSVAR_INSTRUCTIONS_PUBKEY, tokenProgram: TOKEN_PROGRAM_ID,
       })
       .remainingAccounts(remaining)
       .instruction();
@@ -202,7 +226,8 @@ export class CarePoolClient {
       address: sponsor.toBase58(), authority: a.authority.toBase58(), intermediary: a.intermediary.toBase58(), name: fromName32(a.name),
       allowedServices: a.allowedServices, maxPerVisit: s(a.maxPerVisit), maxPerPeriod: s(a.maxPerPeriod), maxVisitsPerPeriod: a.maxVisitsPerPeriod, periodSecs: a.periodSecs.toNumber(),
       feeBps: a.feeBps, fundingMode: mode, paused: a.paused,
-      reserved: s(a.reserved), withdrawNoticeSecs: a.withdrawNoticeSecs.toNumber(), pendingWithdraw: s(a.pendingWithdraw), withdrawUnlockAt: a.withdrawUnlockAt.toNumber(),
+      reserved: s(a.reserved),
+      unreserved: (() => { const v = BigInt(budget.available) - BigInt(s(a.reserved)); return (mode === "vault" ? (v > 0n ? v : 0n) : BigInt(budget.available)).toString(); })(),
       totalFunded: s(a.totalFunded), totalPaid: s(a.totalPaid), totalFees: s(a.totalFees), payments: a.payments.toNumber(),
       enrolled: a.enrolled, activeEnrollments: a.activeEnrollments, clinics: a.clinics,
       byService: SERVICES.map((n, i) => ({ service: n, count: a.serviceCount[i], amount: s(a.serviceAmount[i]) })),
@@ -274,5 +299,5 @@ export class CarePoolClient {
   }
 }
 
-export interface SponsorPolicyInput { allowedServices: number; maxPerVisit: bigint; maxPerPeriod: bigint; maxVisitsPerPeriod: number; periodSecs: number; feeBps: number; withdrawNoticeSecs?: number }
+export interface SponsorPolicyInput { allowedServices: number; maxPerVisit: bigint; maxPerPeriod: bigint; maxVisitsPerPeriod: number; periodSecs: number; feeBps: number }
 export interface CarePolicyInput { policyNonce: bigint | number; perVisitCap: bigint; periodCap: bigint; autoPayThreshold: bigint; maxVisitsPerPeriod: number; consentBits: number }

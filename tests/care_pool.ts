@@ -44,30 +44,30 @@ async function expectFail(p: Promise<unknown>, code: string) {
   }
   throw new Error(`expected failure ${code}`);
 }
-async function quote(o: { key: Keypair; clinic: PublicKey; usd: number; service?: number; enr?: PublicKey; sponsorAddr?: PublicKey; nonce?: string }): Promise<SignedQuote> {
+async function quote(o: { key: Keypair; clinic: PublicKey; usd: number; service?: number; enr?: PublicKey; sponsorAddr?: PublicKey; nonce?: string; ttl?: number }): Promise<SignedQuote> {
   const enr = o.enr ?? enrollment;
   const e = await c.fetchEnrollment(enr);
   const cl = (await c.fetchClinic(o.clinic))!;
   return signQuote(o.key.secretKey, {
     programId: c.programId.toBase58(), sponsor: (o.sponsorAddr ?? sponsor).toBase58(), enrollment: enr.toBase58(),
     nonce: o.nonce ?? e?.nextNonce ?? "0", clinic: o.clinic.toBase58(), payeeAta: cl.payeeAta, mint: c.mint.toBase58(),
-    amount: toUnits(o.usd).toString(), service: o.service ?? 0, slotStart: now() + 86400, expiresAt: now() + 600,
+    amount: toUnits(o.usd).toString(), service: o.service ?? 0, slotStart: now() + 86400, expiresAt: now() + (o.ttl ?? 600),
   });
 }
-async function pay(q: SignedQuote, o: { approve?: boolean; approver?: Keypair; scope?: ShareScope | null; agentKp?: Keypair; sponsorAuthority?: Keypair; swapQuoteIx?: SignedQuote; careKey?: Keypair } = {}) {
+async function pay(q: SignedQuote, o: { approve?: boolean; approver?: Keypair; scope?: ShareScope | null; agentKp?: Keypair; sponsorAuthority?: Keypair; swapQuoteIx?: SignedQuote; careKey?: Keypair; reserved?: boolean } = {}) {
   const sa = o.sponsorAuthority ?? sponsorAuth;
   const sv = (await c.fetchSponsor(new PublicKey(q.sponsor)))!;
   const a = o.agentKp ?? agent;
   const approval = o.approve ? signApproval((o.approver ?? o.careKey ?? her).secretKey, q, o.scope ?? null, now() + 900) : null;
   const commitment = receiptCommitment(randomSalt(), (o.careKey ?? her).publicKey.toBase58(), q.nonce);
-  const ixs = await c.payClinic({ agent: a.publicKey, sponsor: sv, quote: q, approval, receiptCommitment: commitment, feeTreasury: treasury, sponsorAuthority: sa.publicKey, decisionDigest: decisionDigest("v1", [quoteHash(q)], quoteHash(q)) });
+  const ixs = await c.payClinic({ agent: a.publicKey, sponsor: sv, quote: q, approval, receiptCommitment: commitment, feeTreasury: treasury, sponsorAuthority: sa.publicKey, reserved: o.reserved, decisionDigest: decisionDigest("v1", [quoteHash(q)], quoteHash(q)) });
   if (o.swapQuoteIx) ixs[0] = quoteEd25519Ix(o.swapQuoteIx);
   const sig = await send(ixs, [a]);
   if (new PublicKey(q.sponsor).equals(sponsor)) leaves.push(receiptLeaf({ commitment, clinic: q.clinic, amount: q.amount, service: q.service, slotStart: q.slotStart, shareScopeHash: approval?.shareScopeHash ?? "00".repeat(32) }));
   return sig;
 }
 const bal = async (owner: PublicKey) => Number((await getAccount(conn, ata(owner, c.mint))).amount) / 1e6;
-const policy = { allowedServices: serviceMask("consultation", "diagnostics"), maxPerVisit: toUnits(100), maxPerPeriod: toUnits(300), maxVisitsPerPeriod: 6, periodSecs: 30 * 86400, feeBps: 200, withdrawNoticeSecs: 2 };
+const policy = { allowedServices: serviceMask("consultation", "diagnostics"), maxPerVisit: toUnits(100), maxPerPeriod: toUnits(300), maxVisitsPerPeriod: 6, periodSecs: 30 * 86400, feeBps: 200 };
 
 describe("care_pool", () => {
   before(async () => {
@@ -182,27 +182,87 @@ describe("care_pool", () => {
     expect((await c.fetchSponsor(sponsor))!.activeEnrollments).to.eq(0);
   });
 
-  it("sponsor withdrawal: needs notice, and can never touch funds reserved for active women's caps", async () => {
-    const reservedBefore = BigInt((await c.fetchSponsor(sponsor))!.reserved);
-    expect(reservedBefore).to.eq(0n); // her enrolment was revoked above
-    // re-enrol another woman so some funds are reserved
+  describe("per-visit reservations (vault custody)", () => {
     const her3 = Keypair.generate();
-    await send(c.enroll(agent.publicKey, intermediary.publicKey, sponsor, her3.publicKey, now() + 86400), [agent, intermediary]);
-    await send(c.setPolicy(her3.publicKey, sponsor, { policyNonce: 1, perVisitCap: toUnits(50), periodCap: toUnits(200), autoPayThreshold: 0n, maxVisitsPerPeriod: 2, consentBits: CONSENT_AGENT }), [agent, her3]);
-    const s = (await c.fetchSponsor(sponsor))!;
-    expect(s.reserved).to.eq(toUnits(200).toString());
-    await expectFail(send(c.withdraw(sponsorAuth.publicKey), [sponsorAuth]), "WithdrawNotReady");
-    const unreserved = BigInt(s.budget.available) - BigInt(s.reserved);
-    await send(c.requestWithdraw(sponsorAuth.publicKey, unreserved + 1n), [sponsorAuth]);
-    await expectFail(send(c.withdraw(sponsorAuth.publicKey), [sponsorAuth]), "WithdrawNotReady");
-    await new Promise((r) => setTimeout(r, 3000));
-    await expectFail(send(c.withdraw(sponsorAuth.publicKey), [sponsorAuth]), "ExceedsUnreserved");
-    await send(c.requestWithdraw(sponsorAuth.publicKey, unreserved), [sponsorAuth]);
-    await new Promise((r) => setTimeout(r, 3000));
-    const before = await bal(sponsorAuth.publicKey);
-    await send(c.withdraw(sponsorAuth.publicKey), [sponsorAuth]);
-    expect(await bal(sponsorAuth.publicKey)).to.be.closeTo(before + Number(unreserved) / 1e6, 0.000001);
-    expect((await c.fetchSponsor(sponsor))!.budget.available).to.eq(toUnits(200).toString());
+    const enr3 = c.enrollmentOf(sponsor, her3.publicKey);
+    const sv = async () => (await c.fetchSponsor(sponsor))!;
+    const reserve = async (q: SignedQuote, signer = agent) => send(await c.reserveQuote(signer.publicKey, q), [signer]);
+    const q3 = (usd: number, ttl?: number, key = clinicKeyA, clinic = clinicA) => quote({ key, clinic, usd, enr: enr3, ttl });
+
+    before(async () => {
+      await send(c.enroll(agent.publicKey, intermediary.publicKey, sponsor, her3.publicKey, now() + 86400), [agent, intermediary]);
+      await send(c.setPolicy(her3.publicKey, sponsor, { policyNonce: 1, perVisitCap: toUnits(50), periodCap: toUnits(200), autoPayThreshold: toUnits(10), maxVisitsPerPeriod: 6, consentBits: CONSENT_AGENT }), [agent, her3]);
+    });
+
+    it("approval card reserves the amount: withdraw cannot take it, but unreserved funds can go while it is live", async () => {
+      const q = await q3(40);
+      await reserve(q);
+      let s = await sv();
+      expect(s.reserved).to.eq(toUnits(40).toString());
+      expect((await c.fetchReservation(enr3, q.nonce))!.amount).to.eq(toUnits(40).toString());
+      const unreserved = BigInt(s.unreserved);
+      expect(unreserved).to.eq(BigInt(s.budget.available) - toUnits(40));
+      await expectFail(send(c.withdrawUnreserved(sponsorAuth.publicKey, unreserved + 1n), [sponsorAuth]), "InsufficientUnreserved");
+      const before = await bal(sponsorAuth.publicKey);
+      await send(c.withdrawUnreserved(sponsorAuth.publicKey, unreserved - toUnits(100)), [sponsorAuth]); // leave 100 unreserved
+      expect(await bal(sponsorAuth.publicKey)).to.be.closeTo(before + Number(unreserved - toUnits(100)) / 1e6, 0.000001);
+      // she approves; the reserved visit is paid and the hold is consumed
+      const clinicBefore = await bal(payoutA);
+      await pay(q, { approve: true, careKey: her3, reserved: true });
+      s = await sv();
+      expect(s.reserved).to.eq("0");
+      expect(s.budget.available).to.eq(toUnits(100).toString());
+      expect(await c.fetchReservation(enr3, q.nonce)).to.eq(null);
+      expect(await bal(payoutA)).to.be.closeTo(clinicBefore + 39.2, 0.000001);
+    });
+
+    it("a reservation only pays the exact quote it was made for", async () => {
+      const q = await q3(5);
+      await reserve(q);
+      const other6 = await q3(6);
+      await expectFail(pay(other6, { approve: true, careKey: her3, reserved: true }), "ReservationMismatch");
+      await send(c.releaseReservation(agent.publicKey, sponsor, enr3, q.nonce), [agent]); // agent: she declined
+      expect((await sv()).reserved).to.eq("0");
+    });
+
+    it("pause blocks new reservations and auto-pay, but an already-reserved visit still pays", async () => {
+      const q = await q3(20);
+      await reserve(q);
+      await send(c.setPaused(sponsorAuth.publicKey, true), [sponsorAuth]);
+      await expectFail(pay(await q3(8), { careKey: her3 }), "Paused"); // auto-pay path, no reservation
+      await pay(q, { approve: true, careKey: her3, reserved: true });
+      await expectFail(reserve(await q3(8)), "Paused");
+      await send(c.setPaused(sponsorAuth.publicKey, false), [sponsorAuth]);
+      expect((await sv()).reserved).to.eq("0");
+    });
+
+    it("pool short: reservation and auto-pay fail; an approved visit never bounces", async () => {
+      const s = await sv();
+      await send(c.withdrawUnreserved(sponsorAuth.publicKey, BigInt(s.unreserved) - toUnits(9)), [sponsorAuth]); // 9 USDC left
+      await expectFail(reserve(await q3(10)), "InsufficientUnreserved");
+      await expectFail(pay(await q3(10), { careKey: her3 }), "InsufficientUnreserved");
+      const held = await q3(9);
+      await reserve(held);
+      await expectFail(send(c.withdrawUnreserved(sponsorAuth.publicKey, 1n), [sponsorAuth]), "InsufficientUnreserved");
+      await expectFail(pay(await q3(1), { careKey: her3 }), "InsufficientUnreserved"); // nothing unreserved for others
+      await send(c.releaseReservation(her3.publicKey, sponsor, enr3, held.nonce), [agent, her3]); // she declines with her Care Key
+      await send(c.mintTestUsdc(agent.publicKey, sponsorAuth.publicKey, toUnits(500)), [agent]);
+      await send(c.fund(sponsorAuth.publicKey, sponsor, toUnits(500)), [sponsorAuth]);
+    });
+
+    it("an expired reservation can be released by anyone and the funds become withdrawable again", async () => {
+      const q = await q3(30, 3);
+      await reserve(q);
+      await expectFail(send(c.releaseReservation(other.publicKey, sponsor, enr3, q.nonce), [other]), "ReservationLive");
+      await new Promise((r) => setTimeout(r, 5000));
+      await expectFail(pay(q, { approve: true, careKey: her3, reserved: true }), "QuoteExpired");
+      const agentLamports = await conn.getBalance(agent.publicKey);
+      await send(c.releaseReservation(other.publicKey, sponsor, enr3, q.nonce), [other]);
+      expect(await conn.getBalance(agent.publicKey)).to.be.greaterThan(agentLamports); // rent back to the agent
+      const s = await sv();
+      expect(s.reserved).to.eq("0");
+      expect(s.unreserved).to.eq(s.budget.available);
+    });
   });
 
   describe("delegation mode (non-custodial sponsor budget via Solana Subscriptions)", () => {

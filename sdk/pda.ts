@@ -14,4 +14,8 @@ export const enrollmentPda = (sponsor: PublicKey, careKey: PublicKey, p = PROGRA
   pda([s(SEEDS.enrollment), sponsor.toBuffer(), careKey.toBuffer()], p);
 export const clinicPda = (sponsor: PublicKey, quoteKey: PublicKey, p = PROGRAM_ID) =>
   pda([s(SEEDS.clinic), sponsor.toBuffer(), quoteKey.toBuffer()], p);
+export const reservationPda = (enrollment: PublicKey, nonce: bigint | string | number, p = PROGRAM_ID) => {
+  const n = Buffer.alloc(8); n.writeBigUInt64LE(BigInt(nonce));
+  return pda([s(SEEDS.reservation), enrollment.toBuffer(), n], p);
+};
 export const ata = (owner: PublicKey, mint: PublicKey) => getAssociatedTokenAddressSync(mint, owner, true);

@@ -58,10 +58,14 @@ pub enum CareError {
     WrongMint,
     #[msg("Wrong funding accounts for this sponsor's funding mode")]
     WrongFundingAccounts,
-    #[msg("No withdrawal requested, or notice period not over")]
-    WithdrawNotReady,
-    #[msg("Amount exceeds unreserved vault funds")]
-    ExceedsUnreserved,
+    #[msg("Not enough unreserved funds in the sponsor pool")]
+    InsufficientUnreserved,
+    #[msg("Reservation does not match this quote")]
+    ReservationMismatch,
+    #[msg("Reservation still live; only the agent or her Care Key can release it before expiry")]
+    ReservationLive,
+    #[msg("Only available for vault-funded sponsors")]
+    VaultModeOnly,
     #[msg("Math overflow")]
     Overflow,
 }

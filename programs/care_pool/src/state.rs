@@ -7,6 +7,7 @@ pub const VAULT_SEED: &[u8] = b"vault";
 pub const POOL_SEED: &[u8] = b"pool";
 pub const ENROLLMENT_SEED: &[u8] = b"enrollment";
 pub const CLINIC_SEED: &[u8] = b"clinic";
+pub const RESERVATION_SEED: &[u8] = b"res";
 
 /// Coarse service classes. The sponsor only ever sees these four buckets.
 /// 0 consultation, 1 lab test / ultrasound, 2 follow-up, 3 medication & supplies
@@ -52,12 +53,8 @@ pub struct Sponsor {
     pub period_secs: i64,
     pub fee_bps: u16,
     pub funding_mode: u8,
-    /// Sum of active women's period caps: vault funds the sponsor cannot withdraw.
+    /// Sum of live per-visit reservations (quotes shown for approval / being paid). Never withdrawable.
     pub reserved: u64,
-    /// Withdrawals of unreserved funds need advance notice (protects in-flight care).
-    pub withdraw_notice_secs: i64,
-    pub pending_withdraw: u64,
-    pub withdraw_unlock_at: i64,
     pub paused: bool,
     pub total_funded: u64,
     pub total_paid: u64,
@@ -118,5 +115,21 @@ pub struct Clinic {
     pub verified_until: i64,
     /// Hash of the off-chain verification record. Simulated in the hackathon build.
     pub verification_ref: [u8; 32],
+    pub bump: u8,
+}
+
+/// A per-visit hold on vault funds: created when the agent accepts a clinic-signed quote (before
+/// the approval card is shown), consumed by `pay_clinic`, or released after the quote expires /
+/// she declines. PDA ["res", enrollment, nonce].
+#[account]
+#[derive(InitSpace)]
+pub struct Reservation {
+    pub sponsor: Pubkey,
+    pub enrollment: Pubkey,
+    pub clinic: Pubkey,
+    pub nonce: u64,
+    pub amount: u64,
+    pub quote_hash: [u8; 32],
+    pub expires_at: i64,
     pub bump: u8,
 }

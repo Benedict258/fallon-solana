@@ -131,15 +131,13 @@ export async function revokeDelegation() {
   const sig = await sendIxs([revokeDelegationIx(env.sponsorAuthority.publicKey, client.delegationOf(env.sponsorAuthority.publicKey))], [env.sponsorAuthority]);
   return { signature: sig, explorer: explorer(sig) };
 }
-/** Vault custody: sponsor announces a withdrawal of unreserved funds (0 cancels), then executes after the notice period. */
-export async function requestWithdraw(amount: bigint) {
-  const { env, client } = chain();
-  const sig = await sendIxs([await client.requestWithdraw(env.sponsorAuthority.publicKey, amount)], [env.sponsorAuthority]);
-  return { signature: sig, explorer: explorer(sig), sponsor: await client.fetchSponsor(client.sponsorOf(env.sponsorAuthority.publicKey)) };
-}
-export async function executeWithdraw() {
-  const { env, client } = chain();
-  const sig = await sendIxs([await client.withdraw(env.sponsorAuthority.publicKey)], [env.sponsorAuthority]);
+/** Vault custody: the sponsor takes back unspent, unreserved funds at any time. */
+export async function withdrawUnreserved(amount: bigint) {
+  const { env, client, sponsor } = chain();
+  const s = await client.fetchSponsor(sponsor);
+  if (!s) throw Object.assign(new Error("sponsor not initialised"), { status: 404 });
+  if (amount <= 0n || amount > BigInt(s.unreserved)) throw Object.assign(new Error(`amount must be between 0 and the unreserved balance (${fromUnits(s.unreserved)} USDC)`), { status: 400 });
+  const sig = await sendIxs([await client.withdrawUnreserved(env.sponsorAuthority.publicKey, amount)], [env.sponsorAuthority]);
   return { signature: sig, explorer: explorer(sig) };
 }
 export async function setClinicActive(clinic: string, active: boolean) {
@@ -169,4 +167,13 @@ export async function demoHeal() {
 export function newDemoCareKey() {
   const kp = nacl.sign.keyPair();
   return { publicKey: new PublicKey(kp.publicKey).toBase58(), secretKey: Buffer.from(kp.secretKey).toString("hex") };
+}
+
+/** Demo sponsor deposit (mints devnet test-USDC to the sponsor first; real deployments deposit real USDC). */
+export async function deposit(amount: bigint) {
+  const { env, client, sponsor } = chain();
+  if (amount <= 0n) throw Object.assign(new Error("amountUsd must be > 0"), { status: 400 });
+  const auth = env.sponsorAuthority;
+  const sig = await sendIxs([await client.mintTestUsdc(env.agent.publicKey, auth.publicKey, amount), await client.fund(auth.publicKey, sponsor, amount)], [auth]);
+  return { signature: sig, explorer: explorer(sig) };
 }

@@ -35,7 +35,10 @@ pub struct PaymentReceipt {
 }
 
 #[event]
-pub struct WithdrawRequested { pub sponsor: Pubkey, pub amount: u64, pub unlock_at: i64 }
+pub struct QuoteReserved { pub sponsor: Pubkey, pub enrollment: Pubkey, pub clinic: Pubkey, pub nonce: u64, pub amount: u64, pub expires_at: i64, pub reserved_total: u64 }
+
+#[event]
+pub struct ReservationReleased { pub sponsor: Pubkey, pub enrollment: Pubkey, pub nonce: u64, pub amount: u64, pub consumed: bool, pub reserved_total: u64 }
 
 #[event]
 pub struct Withdrawn { pub sponsor: Pubkey, pub amount: u64 }

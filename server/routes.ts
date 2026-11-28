@@ -8,7 +8,7 @@ import { fromUnits, toUnits, shareScopeHash, decryptAsClinic, receiptLeaf, proof
 import { chain, explorer } from "./env";
 import { directoryWithChain, clinicBoxKey, quoteProvider } from "./clinics";
 import { firecrawlExtract } from "./clinics/firecrawl";
-import { runNavigator, payWithApproval, readPolicy } from "./agent/navigator";
+import { runNavigator, payWithApproval, readPolicy, releaseReservation } from "./agent/navigator";
 import { GroqExplainer, DISCLAIMER } from "./agent/llm";
 import { getStore, type ShareRecord } from "./store";
 import * as ops from "./ops";
@@ -102,6 +102,10 @@ on("POST", "/api/agent/approve", async (r) => {
   if (share) { share.txSig = paid.signature; await getStore().putShare(share); }
   return { ...paid, shareId: share?.id ?? null };
 });
+on("POST", "/api/agent/decline", async (r) => {
+  if (!r.body?.enrollment || r.body?.nonce == null) throw bad("enrollment and nonce required");
+  return releaseReservation(String(r.body.enrollment), String(r.body.nonce));
+});
 on("GET", "/api/agent/run/:id", async (_r, p) => (await getStore().getRun(p.id)) ?? Promise.reject(bad("not found (runs persist only with Supabase configured)", 404)));
 
 // ───────── clinics ─────────
@@ -179,9 +183,9 @@ on("GET", "/api/sponsor", async () => {
     kThreshold: K_MIN,
     totals: { paidUsd: fromUnits(s.totalPaid), feesUsd: fromUnits(s.totalFees), payments: s.payments, budgetAvailableUsd: fromUnits(s.budget.available) },
     custody: s.fundingMode === "vault" ? {
-      mode: "vault", reservedUsd: fromUnits(s.reserved), withdrawableUsd: fromUnits(BigInt(s.budget.available) > BigInt(s.reserved) ? BigInt(s.budget.available) - BigInt(s.reserved) : 0n),
-      noticeSecs: s.withdrawNoticeSecs, pendingWithdrawUsd: fromUnits(s.pendingWithdraw), withdrawUnlockAt: s.withdrawUnlockAt || null,
-    } : { mode: "delegation (optional allowance module)" },
+      mode: "vault", vaultUsd: fromUnits(s.budget.available), reservedUsd: fromUnits(s.reserved), withdrawableUsd: fromUnits(s.unreserved),
+      note: "Program-owned vault. Unreserved funds are withdrawable any time; amounts reserved for visits being approved or paid are not.",
+    } : { mode: "delegation (optional allowance module, roadmap)" },
     clinics: clinics.map((c) => ({ address: c.address, name: c.name, active: c.active, services: c.serviceNames, verifiedUntil: c.verifiedUntil })),
     receipts: receipts.map((x) => ({ explorer: explorer(x.signature), clinic: x.clinic, amountUsd: fromUnits(x.amount), feeUsd: fromUnits(x.fee), service: x.service, leaf: x.leaf, leafIndex: x.leafIndex, decisionDigest: x.decisionDigest, userApproved: x.userApproved, blockTime: x.blockTime })),
   };
@@ -189,9 +193,8 @@ on("GET", "/api/sponsor", async () => {
 on("POST", "/api/sponsor/clinic", async (r) => ops.setClinicActive(String(r.body?.clinic), !!r.body?.active));
 on("POST", "/api/sponsor/pause", async (r) => ops.setPaused(!!r.body?.paused));
 on("POST", "/api/sponsor/delegation", async (r) => (r.body?.action === "revoke" ? ops.revokeDelegation() : ops.grantDelegation()));
-on("POST", "/api/sponsor/withdraw/request", async (r) => ops.requestWithdraw(toUnits(Number(r.body?.amountUsd ?? 0))));
-on("POST", "/api/sponsor/withdraw/cancel", async () => ops.requestWithdraw(0n));
-on("POST", "/api/sponsor/withdraw/execute", async () => ops.executeWithdraw());
+on("POST", "/api/sponsor/withdraw", async (r) => ops.withdrawUnreserved(toUnits(Number(r.body?.amountUsd ?? 0))));
+on("POST", "/api/sponsor/deposit", async (r) => ops.deposit(toUnits(Number(r.body?.amountUsd ?? 0))));
 on("POST", "/api/demo/heal", async () => ops.demoHeal());
 on("POST", "/api/demo/carekey", async () => ops.newDemoCareKey()); // convenience for scripts; browsers generate their own
 

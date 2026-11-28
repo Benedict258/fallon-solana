@@ -10,6 +10,7 @@ import {
   type SignedQuote, type SignedApproval, type EnrollmentView, type SponsorView, CONSENT_AGENT,
 } from "../../sdk";
 import { chain, explorer } from "../env";
+import { sendIxs } from "../ops";
 import { directoryWithChain, quoteProvider } from "../clinics";
 import { rank, haversineKm, priceCheck, RANKING_VERSION, WEIGHTS } from "./ranker";
 import { GroqExplainer, TemplateExplainer, DISCLAIMER, type Explainer } from "./llm";
@@ -72,16 +73,16 @@ export function policyBlockers(e: EnrollmentView, s: SponsorView, amount?: bigin
   if (amount != null) {
     if (amount > BigInt(e.perVisitCap)) r.push("price above her per-visit cap");
     if (amount > BigInt(e.periodRemaining)) r.push("price above her remaining cap this period");
-    if (amount > BigInt(s.budget.available)) r.push("sponsor budget used up this period");
+    if (amount > BigInt(s.unreserved)) r.push("sponsor pool short: not enough unreserved funds");
   }
   return r;
 }
 
 /** Tool 7: simulate_payment. Builds the exact pay_clinic tx and runs simulateTransaction. */
-export async function buildPayTx(o: { quote: SignedQuote; approval?: SignedApproval | null; digest: Buffer; commitment: Buffer; sponsor: SponsorView }) {
+export async function buildPayTx(o: { quote: SignedQuote; approval?: SignedApproval | null; digest: Buffer; commitment: Buffer; sponsor: SponsorView; reserved?: boolean }) {
   const { env, conn, client } = chain();
   const ixs = await client.payClinic({
-    agent: env.agent.publicKey, sponsor: o.sponsor, quote: o.quote, approval: o.approval ?? null,
+    agent: env.agent.publicKey, sponsor: o.sponsor, quote: o.quote, approval: o.approval ?? null, reserved: o.reserved,
     decisionDigest: o.digest, receiptCommitment: o.commitment, feeTreasury: env.feeTreasury, sponsorAuthority: new PublicKey(o.sponsor.authority),
   });
   const tx = new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: 250_000 }), ...ixs);
@@ -184,6 +185,18 @@ export async function runNavigator(input: RunInput) {
     }
   }
 
+  // Approval path: hold the amount in the vault BEFORE the card is shown, so an approved visit
+  // cannot bounce and the sponsor cannot withdraw it meanwhile (spec §1A / §2.5 rule 6).
+  let reservation: { signature: string; explorer: string; address: string; expiresAt: number } | null = null;
+  if (decision === "needs_approval" && chosen && sponsor.fundingMode === "vault") {
+    try {
+      reservation = await trace.run("reserve_quote", () => reserveQuote(chosen.quote), (r) => `held ${fromUnits(chosen.quote.amount)} until ${new Date(r.expiresAt * 1000).toISOString()}`);
+    } catch (e: any) {
+      decision = "blocked";
+      reasons.push(`could not reserve funds: ${String(e?.message ?? e).slice(0, 160)}`);
+    }
+  }
+
   let paid: { signature: string; explorer: string; receiptSalt: string } | null = null;
   if (decision === "auto_pay" && input.autoExecute && tx && salt) {
     const sig = await trace.run("submit_payment", () => submit(tx!), (s) => s);
@@ -206,7 +219,7 @@ export async function runNavigator(input: RunInput) {
       periodRemaining: enrollment.periodRemaining, autoPayThreshold: enrollment.autoPayThreshold, visitsLeft: enrollment.visitsLeft, nextNonce: enrollment.nextNonce,
       sponsorBudgetLeft: sponsor.budget.available, feeBps: sponsor.feeBps,
     },
-    candidates, chosen, shortlistHashes, decisionDigest: digest.toString("hex"), decision, decisionReasons: reasons, simulation, paid,
+    candidates, chosen, shortlistHashes, decisionDigest: digest.toString("hex"), decision, decisionReasons: reasons, simulation, paid, reservation,
     explanation, disclaimer: DISCLAIMER, steps: trace.steps, env: { cluster: env.cluster },
   };
 }
@@ -230,6 +243,27 @@ async function explain(o: { flag: FlagSummary; serviceName: string; chosen: any;
   };
 }
 
+/** Tool: reserve_quote. Sends [ed25519(quote), reserve_quote] from the agent. Idempotent per (enrollment, nonce, quote). */
+export async function reserveQuote(q: SignedQuote) {
+  const { env, client } = chain();
+  const enr = new PublicKey(q.enrollment);
+  const existing = await client.fetchReservation(enr, q.nonce);
+  if (existing && existing.quoteHash === quoteHash(q)) return { signature: "", explorer: "", address: existing.address, expiresAt: existing.expiresAt };
+  if (existing) await releaseReservation(q.enrollment, q.nonce); // stale hold from an earlier quote with the same nonce
+  const sig = await sendIxs(await client.reserveQuote(env.agent.publicKey, q), []);
+  return { signature: sig, explorer: explorer(sig), address: client.reservationOf(enr, q.nonce).toBase58(), expiresAt: q.expiresAt };
+}
+/** She declined (or the card timed out): the agent frees the hold. After expiry anyone can. */
+export async function releaseReservation(enrollment: string, nonce: string) {
+  const { env, client } = chain();
+  const enr = new PublicKey(enrollment);
+  const e = await client.fetchEnrollment(enr);
+  if (!e) throw new Error("enrollment not found");
+  if (!(await client.fetchReservation(enr, nonce))) return { released: false, note: "no live reservation" };
+  const sig = await sendIxs([await client.releaseReservation(env.agent.publicKey, new PublicKey(e.sponsor), enr, nonce)], []);
+  return { released: true, signature: sig, explorer: explorer(sig) };
+}
+
 /** Approval path: her Care-Key signature over this exact quote + share scope; agent submits. */
 export async function payWithApproval(o: { quote: SignedQuote; approval: SignedApproval; receiptCommitment: string; shortlistHashes?: string[]; runId?: string }) {
   const { enrollment, sponsor } = await readPolicy(o.quote.enrollment);
@@ -239,11 +273,15 @@ export async function payWithApproval(o: { quote: SignedQuote; approval: SignedA
   if (!verifyQuote(o.quote, clinic.quoteKey)) throw new Error("quote signature invalid for this clinic");
   if (o.approval.signer !== enrollment.careKey) throw new Error("approval not signed by her Care Key");
   if (o.approval.quoteHash !== quoteHash(o.quote) || !verifyApproval(o.approval)) throw new Error("approval does not match this quote");
-  const blockers = policyBlockers(enrollment, sponsor, BigInt(o.quote.amount));
+  const held0 = await client.fetchReservation(new PublicKey(o.quote.enrollment), o.quote.nonce);
+  // a live reservation for this exact quote already covers the amount (and settles even if paused)
+  const blockers = policyBlockers(enrollment, held0?.quoteHash === quoteHash(o.quote) ? { ...sponsor, paused: false, unreserved: (BigInt(sponsor.unreserved) + BigInt(held0.amount)).toString() } : sponsor, BigInt(o.quote.amount));
   if (blockers.length) throw Object.assign(new Error(blockers.join("; ")), { status: 409 });
   const chosenHash = quoteHash(o.quote);
   const digest = decisionDigest(RANKING_VERSION, o.shortlistHashes?.length ? o.shortlistHashes : [chosenHash], chosenHash);
-  const tx = await buildPayTx({ quote: o.quote, approval: o.approval, digest, commitment: Buffer.from(o.receiptCommitment, "hex"), sponsor });
+  const held = await client.fetchReservation(new PublicKey(o.quote.enrollment), o.quote.nonce);
+  const reserved = !!held && held.quoteHash === chosenHash;
+  const tx = await buildPayTx({ quote: o.quote, approval: o.approval, digest, commitment: Buffer.from(o.receiptCommitment, "hex"), sponsor, reserved });
   const sim = await simulate(tx);
   if (!sim.ok) throw Object.assign(new Error(`simulation failed: ${sim.error}`), { status: 409, logs: sim.logs });
   const sig = await submit(tx);

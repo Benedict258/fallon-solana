@@ -11,6 +11,7 @@ export const SEEDS = {
   enrollment: "enrollment",
   clinic: "clinic",
   pool: "pool",
+  reservation: "res",
 } as const;
 
 /** Coarse service classes. The sponsor only ever sees these four buckets. */

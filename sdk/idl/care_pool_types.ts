@@ -821,6 +821,14 @@ export type CarePool = {
           }
         },
         {
+          "name": "reservation",
+          "docs": [
+            "Present when the quote was reserved ahead (approval path); consumed and closed here."
+          ],
+          "writable": true,
+          "optional": true
+        },
+        {
           "name": "instructions",
           "address": "Sysvar1nstructions1111111111111111111111111"
         },
@@ -1076,26 +1084,185 @@ export type CarePool = {
       ]
     },
     {
-      "name": "requestWithdraw",
+      "name": "releaseReservation",
       "docs": [
-        "Step 1 of a sponsor withdrawal: announce it. Payments keep flowing during the notice period."
+        "Frees a reservation: anyone after the quote expires; before that, the agent (she declined)",
+        "or her Care Key. Rent goes back to the agent that paid it."
       ],
       "discriminator": [
-        137,
-        95,
-        187,
-        96,
-        250,
-        138,
-        31,
-        182
+        57,
+        15,
+        101,
+        135,
+        113,
+        21,
+        168,
+        247
       ],
       "accounts": [
         {
-          "name": "authority",
+          "name": "releaser",
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "sponsor",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  112,
+                  111,
+                  110,
+                  115,
+                  111,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "sponsor.authority",
+                "account": "sponsor"
+              }
+            ]
+          },
+          "relations": [
+            "reservation"
+          ]
+        },
+        {
+          "name": "enrollment",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  110,
+                  114,
+                  111,
+                  108,
+                  108,
+                  109,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "sponsor"
+              },
+              {
+                "kind": "account",
+                "path": "enrollment.careKey",
+                "account": "enrollment"
+              }
+            ]
+          },
+          "relations": [
+            "reservation"
+          ]
+        },
+        {
+          "name": "reservation",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  114,
+                  101,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "enrollment"
+              },
+              {
+                "kind": "account",
+                "path": "reservation.nonce",
+                "account": "reservation"
+              }
+            ]
+          }
+        },
+        {
+          "name": "rentReceiver",
+          "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "reserveQuote",
+      "docs": [
+        "The agent accepts a clinic-signed quote: same checks as `pay_clinic` (quote signature, nonce,",
+        "caps, clinic, pool not paused) and holds `amount` in the vault until paid, declined or expired."
+      ],
+      "discriminator": [
+        154,
+        108,
+        232,
+        185,
+        144,
+        233,
+        113,
+        105
+      ],
+      "accounts": [
+        {
+          "name": "agent",
+          "writable": true,
           "signer": true,
           "relations": [
-            "sponsor"
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "mint",
+          "relations": [
+            "config"
           ]
         },
         {
@@ -1117,16 +1284,132 @@ export type CarePool = {
               },
               {
                 "kind": "account",
-                "path": "authority"
+                "path": "sponsor.authority",
+                "account": "sponsor"
               }
             ]
           }
+        },
+        {
+          "name": "vault",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "sponsor"
+              }
+            ]
+          }
+        },
+        {
+          "name": "enrollment",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  110,
+                  114,
+                  111,
+                  108,
+                  108,
+                  109,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "sponsor"
+              },
+              {
+                "kind": "account",
+                "path": "enrollment.careKey",
+                "account": "enrollment"
+              }
+            ]
+          }
+        },
+        {
+          "name": "clinic",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  108,
+                  105,
+                  110,
+                  105,
+                  99
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "sponsor"
+              },
+              {
+                "kind": "account",
+                "path": "clinic.quoteKey",
+                "account": "clinic"
+              }
+            ]
+          }
+        },
+        {
+          "name": "reservation",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  114,
+                  101,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "enrollment"
+              },
+              {
+                "kind": "arg",
+                "path": "a.nonce"
+              }
+            ]
+          }
+        },
+        {
+          "name": "instructions",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
         }
       ],
       "args": [
         {
-          "name": "amount",
-          "type": "u64"
+          "name": "a",
+          "type": {
+            "defined": {
+              "name": "reserveArgs"
+            }
+          }
         }
       ]
     },
@@ -1549,20 +1832,19 @@ export type CarePool = {
       ]
     },
     {
-      "name": "withdraw",
+      "name": "withdrawUnreserved",
       "docs": [
-        "Step 2: after the notice period, withdraw up to the requested amount, never touching the",
-        "funds reserved for enrolled women's period caps."
+        "Sponsor takes back unspent, unreserved funds at any time. Live reservations stay in the vault."
       ],
       "discriminator": [
-        183,
-        18,
-        70,
-        156,
-        148,
-        109,
-        161,
-        34
+        32,
+        44,
+        127,
+        245,
+        239,
+        3,
+        72,
+        147
       ],
       "accounts": [
         {
@@ -1627,7 +1909,12 @@ export type CarePool = {
           "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
         }
       ],
-      "args": []
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
     }
   ],
   "accounts": [
@@ -1668,6 +1955,19 @@ export type CarePool = {
         241,
         57,
         51
+      ]
+    },
+    {
+      "name": "reservation",
+      "discriminator": [
+        188,
+        235,
+        0,
+        111,
+        208,
+        253,
+        247,
+        212
       ]
     },
     {
@@ -1764,16 +2064,29 @@ export type CarePool = {
       ]
     },
     {
-      "name": "withdrawRequested",
+      "name": "quoteReserved",
       "discriminator": [
-        114,
+        238,
+        183,
+        193,
+        80,
+        185,
+        175,
+        0,
+        189
+      ]
+    },
+    {
+      "name": "reservationReleased",
+      "discriminator": [
+        5,
+        1,
+        49,
         16,
-        240,
-        206,
-        93,
-        128,
-        151,
-        39
+        180,
+        43,
+        183,
+        198
       ]
     },
     {
@@ -1933,16 +2246,26 @@ export type CarePool = {
     },
     {
       "code": 6028,
-      "name": "withdrawNotReady",
-      "msg": "No withdrawal requested, or notice period not over"
+      "name": "insufficientUnreserved",
+      "msg": "Not enough unreserved funds in the sponsor pool"
     },
     {
       "code": 6029,
-      "name": "exceedsUnreserved",
-      "msg": "Amount exceeds unreserved vault funds"
+      "name": "reservationMismatch",
+      "msg": "Reservation does not match this quote"
     },
     {
       "code": 6030,
+      "name": "reservationLive",
+      "msg": "Reservation still live; only the agent or her Care Key can release it before expiry"
+    },
+    {
+      "code": 6031,
+      "name": "vaultModeOnly",
+      "msg": "Only available for vault-funded sponsors"
+    },
+    {
+      "code": 6032,
       "name": "overflow",
       "msg": "Math overflow"
     }
@@ -2434,6 +2757,152 @@ export type CarePool = {
       }
     },
     {
+      "name": "quoteReserved",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "sponsor",
+            "type": "pubkey"
+          },
+          {
+            "name": "enrollment",
+            "type": "pubkey"
+          },
+          {
+            "name": "clinic",
+            "type": "pubkey"
+          },
+          {
+            "name": "nonce",
+            "type": "u64"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "expiresAt",
+            "type": "i64"
+          },
+          {
+            "name": "reservedTotal",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "reservation",
+      "docs": [
+        "A per-visit hold on vault funds: created when the agent accepts a clinic-signed quote (before",
+        "the approval card is shown), consumed by `pay_clinic`, or released after the quote expires /",
+        "she declines. PDA [\"res\", enrollment, nonce]."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "sponsor",
+            "type": "pubkey"
+          },
+          {
+            "name": "enrollment",
+            "type": "pubkey"
+          },
+          {
+            "name": "clinic",
+            "type": "pubkey"
+          },
+          {
+            "name": "nonce",
+            "type": "u64"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "quoteHash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "expiresAt",
+            "type": "i64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "reservationReleased",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "sponsor",
+            "type": "pubkey"
+          },
+          {
+            "name": "enrollment",
+            "type": "pubkey"
+          },
+          {
+            "name": "nonce",
+            "type": "u64"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "consumed",
+            "type": "bool"
+          },
+          {
+            "name": "reservedTotal",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "reserveArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "nonce",
+            "type": "u64"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "service",
+            "type": "u8"
+          },
+          {
+            "name": "slotStart",
+            "type": "i64"
+          },
+          {
+            "name": "quoteExpiresAt",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
       "name": "sponsor",
       "type": {
         "kind": "struct",
@@ -2489,24 +2958,9 @@ export type CarePool = {
           {
             "name": "reserved",
             "docs": [
-              "Sum of active women's period caps: vault funds the sponsor cannot withdraw."
+              "Sum of live per-visit reservations (quotes shown for approval / being paid). Never withdrawable."
             ],
             "type": "u64"
-          },
-          {
-            "name": "withdrawNoticeSecs",
-            "docs": [
-              "Withdrawals of unreserved funds need advance notice (protects in-flight care)."
-            ],
-            "type": "i64"
-          },
-          {
-            "name": "pendingWithdraw",
-            "type": "u64"
-          },
-          {
-            "name": "withdrawUnlockAt",
-            "type": "i64"
           },
           {
             "name": "paused",
@@ -2631,30 +3085,6 @@ export type CarePool = {
           {
             "name": "feeBps",
             "type": "u16"
-          },
-          {
-            "name": "withdrawNoticeSecs",
-            "type": "i64"
-          }
-        ]
-      }
-    },
-    {
-      "name": "withdrawRequested",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "sponsor",
-            "type": "pubkey"
-          },
-          {
-            "name": "amount",
-            "type": "u64"
-          },
-          {
-            "name": "unlockAt",
-            "type": "i64"
           }
         ]
       }
