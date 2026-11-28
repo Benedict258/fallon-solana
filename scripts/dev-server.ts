@@ -1,14 +1,14 @@
 /** Local API server: mounts server/routes.ts on http://localhost:$PORT (default 8787). Vite proxies /api here. */
 import { createServer, type Server } from "http";
 import { loadEnv } from "./lib/envfile";
+import { corsHeaders } from "../server/cors";
 
 export async function startServer(port = Number(process.env.PORT ?? 8787)): Promise<Server> {
   loadEnv();
   const { handle, routeList } = await import("../server/routes");
   const srv = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://x");
-    res.setHeader("Access-Control-Allow-Origin", "*");
-    res.setHeader("Access-Control-Allow-Headers", "content-type");
+    for (const [k, v] of Object.entries(corsHeaders(req.headers.origin))) res.setHeader(k, v);
     if (req.method === "OPTIONS") { res.writeHead(204).end(); return; }
     let raw = "";
     for await (const ch of req) raw += ch;

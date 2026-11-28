@@ -6,6 +6,7 @@
  */
 import { timingSafeEqual } from "crypto";
 import { chain } from "./env";
+import { isCrossOrigin } from "./cors";
 
 type Rule = { cls: string; perIpPerHour: number; dailyCapEnv?: string; dailyCapDefault?: number; spends?: boolean; admin?: boolean };
 const num = (k: string, d: number) => { const v = Number(process.env[k]); return Number.isFinite(v) && v > 0 ? v : d; };
@@ -77,6 +78,8 @@ export async function guard(method: string, pattern: string, headers: Record<str
   if (process.env.FALLON_GUARD === "off") return;
   const rule = RULES[`${method} ${pattern}`];
   if (!rule) return;
+  if (rule.admin && isCrossOrigin(headers))
+    throw err(403, "admin_same_origin_only", "Sponsor-admin actions are only accepted from the Fallon console itself, not from other sites.", { route: pattern });
   if (rule.admin && !adminOk(headers))
     throw err(403, "admin_only", "This is a sponsor-admin action and is locked on the public demo. Send the demo admin token in the x-fallon-admin-token header.", { route: pattern });
   const ip = clientIp(headers);
