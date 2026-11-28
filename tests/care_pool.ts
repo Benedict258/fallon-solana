@@ -67,17 +67,17 @@ async function pay(q: SignedQuote, o: { approve?: boolean; approver?: Keypair; s
   return sig;
 }
 const bal = async (owner: PublicKey) => Number((await getAccount(conn, ata(owner, c.mint))).amount) / 1e6;
-const policy = { allowedServices: serviceMask("consultation", "diagnostics"), maxPerVisit: toUnits(100), maxPerPeriod: toUnits(300), maxVisitsPerPeriod: 6, periodSecs: 30 * 86400, feeBps: 200 };
+const policy = { allowedServices: serviceMask("consultation", "diagnostics"), maxPerVisit: toUnits(100), maxPerPeriod: toUnits(300), maxVisitsPerPeriod: 6, periodSecs: 30 * 86400, feeBps: 200, withdrawNoticeSecs: 2 };
 
 describe("care_pool", () => {
   before(async () => {
     for (const k of [agent, sponsorAuth, intermediary, other]) await conn.confirmTransaction(await conn.requestAirdrop(k.publicKey, 5 * LAMPORTS_PER_SOL), "confirmed");
   });
 
-  it("initialises; fee above 3% is rejected; creates and funds a vault-mode sponsor", async () => {
+  it("initialises; fee above 5% is rejected; creates and funds a vault-mode sponsor", async () => {
     await send(c.initialize(admin.publicKey, agent.publicKey, treasury), [admin]);
     await send(c.mintTestUsdc(agent.publicKey, treasury, 1n), [agent]); // create treasury ATA
-    await expectFail(send(c.createSponsor(sponsorAuth.publicKey, { name: "Demo University Health Fund", intermediary: intermediary.publicKey, fundingMode: FUNDING_VAULT, policy: { ...policy, feeBps: 301 } }), [sponsorAuth]), "FeeTooHigh");
+    await expectFail(send(c.createSponsor(sponsorAuth.publicKey, { name: "Demo University Health Fund", intermediary: intermediary.publicKey, fundingMode: FUNDING_VAULT, policy: { ...policy, feeBps: 501 } }), [sponsorAuth]), "FeeTooHigh");
     await send(c.createSponsor(sponsorAuth.publicKey, { name: "Demo University Health Fund", intermediary: intermediary.publicKey, fundingMode: FUNDING_VAULT, policy }), [sponsorAuth]);
     await send(c.mintTestUsdc(sponsorAuth.publicKey, sponsorAuth.publicKey, toUnits(1000)), [sponsorAuth]);
     await send(c.fund(sponsorAuth.publicKey, sponsor, toUnits(1000)), [sponsorAuth]);
@@ -180,6 +180,29 @@ describe("care_pool", () => {
     await send(c.revokeEnrollment(her.publicKey, sponsor, enrollment), [agent, her]);
     await expectFail(pay(await quote({ key: clinicKeyB, clinic: clinicB, usd: 5 }), { approve: true }), "Revoked");
     expect((await c.fetchSponsor(sponsor))!.activeEnrollments).to.eq(0);
+  });
+
+  it("sponsor withdrawal: needs notice, and can never touch funds reserved for active women's caps", async () => {
+    const reservedBefore = BigInt((await c.fetchSponsor(sponsor))!.reserved);
+    expect(reservedBefore).to.eq(0n); // her enrolment was revoked above
+    // re-enrol another woman so some funds are reserved
+    const her3 = Keypair.generate();
+    await send(c.enroll(agent.publicKey, intermediary.publicKey, sponsor, her3.publicKey, now() + 86400), [agent, intermediary]);
+    await send(c.setPolicy(her3.publicKey, sponsor, { policyNonce: 1, perVisitCap: toUnits(50), periodCap: toUnits(200), autoPayThreshold: 0n, maxVisitsPerPeriod: 2, consentBits: CONSENT_AGENT }), [agent, her3]);
+    const s = (await c.fetchSponsor(sponsor))!;
+    expect(s.reserved).to.eq(toUnits(200).toString());
+    await expectFail(send(c.withdraw(sponsorAuth.publicKey), [sponsorAuth]), "WithdrawNotReady");
+    const unreserved = BigInt(s.budget.available) - BigInt(s.reserved);
+    await send(c.requestWithdraw(sponsorAuth.publicKey, unreserved + 1n), [sponsorAuth]);
+    await expectFail(send(c.withdraw(sponsorAuth.publicKey), [sponsorAuth]), "WithdrawNotReady");
+    await new Promise((r) => setTimeout(r, 3000));
+    await expectFail(send(c.withdraw(sponsorAuth.publicKey), [sponsorAuth]), "ExceedsUnreserved");
+    await send(c.requestWithdraw(sponsorAuth.publicKey, unreserved), [sponsorAuth]);
+    await new Promise((r) => setTimeout(r, 3000));
+    const before = await bal(sponsorAuth.publicKey);
+    await send(c.withdraw(sponsorAuth.publicKey), [sponsorAuth]);
+    expect(await bal(sponsorAuth.publicKey)).to.be.closeTo(before + Number(unreserved) / 1e6, 0.000001);
+    expect((await c.fetchSponsor(sponsor))!.budget.available).to.eq(toUnits(200).toString());
   });
 
   describe("delegation mode (non-custodial sponsor budget via Solana Subscriptions)", () => {

@@ -12,7 +12,7 @@ pub enum CareError {
     FaucetLimit,
     #[msg("Invalid policy values")]
     InvalidPolicy,
-    #[msg("Platform fee above the 3% hard cap")]
+    #[msg("Platform fee above the 5% hard cap")]
     FeeTooHigh,
     #[msg("Sponsor pool is paused")]
     Paused,
@@ -58,6 +58,10 @@ pub enum CareError {
     WrongMint,
     #[msg("Wrong funding accounts for this sponsor's funding mode")]
     WrongFundingAccounts,
+    #[msg("No withdrawal requested, or notice period not over")]
+    WithdrawNotReady,
+    #[msg("Amount exceeds unreserved vault funds")]
+    ExceedsUnreserved,
     #[msg("Math overflow")]
     Overflow,
 }

@@ -1076,6 +1076,61 @@ export type CarePool = {
       ]
     },
     {
+      "name": "requestWithdraw",
+      "docs": [
+        "Step 1 of a sponsor withdrawal: announce it. Payments keep flowing during the notice period."
+      ],
+      "discriminator": [
+        137,
+        95,
+        187,
+        96,
+        250,
+        138,
+        31,
+        182
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "signer": true,
+          "relations": [
+            "sponsor"
+          ]
+        },
+        {
+          "name": "sponsor",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  112,
+                  111,
+                  110,
+                  115,
+                  111,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "authority"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
+    },
+    {
       "name": "revokeEnrollment",
       "docs": [
         "Terminal. Signed by her Care Key, the sponsor authority, or the intermediary."
@@ -1495,6 +1550,10 @@ export type CarePool = {
     },
     {
       "name": "withdraw",
+      "docs": [
+        "Step 2: after the notice period, withdraw up to the requested amount, never touching the",
+        "funds reserved for enrolled women's period caps."
+      ],
       "discriminator": [
         183,
         18,
@@ -1515,6 +1574,7 @@ export type CarePool = {
         },
         {
           "name": "sponsor",
+          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -1567,12 +1627,7 @@ export type CarePool = {
           "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
         }
       ],
-      "args": [
-        {
-          "name": "amount",
-          "type": "u64"
-        }
-      ]
+      "args": []
     }
   ],
   "accounts": [
@@ -1707,6 +1762,32 @@ export type CarePool = {
         24,
         214
       ]
+    },
+    {
+      "name": "withdrawRequested",
+      "discriminator": [
+        114,
+        16,
+        240,
+        206,
+        93,
+        128,
+        151,
+        39
+      ]
+    },
+    {
+      "name": "withdrawn",
+      "discriminator": [
+        20,
+        89,
+        223,
+        198,
+        194,
+        124,
+        219,
+        13
+      ]
     }
   ],
   "errors": [
@@ -1738,7 +1819,7 @@ export type CarePool = {
     {
       "code": 6005,
       "name": "feeTooHigh",
-      "msg": "Platform fee above the 3% hard cap"
+      "msg": "Platform fee above the 5% hard cap"
     },
     {
       "code": 6006,
@@ -1852,6 +1933,16 @@ export type CarePool = {
     },
     {
       "code": 6028,
+      "name": "withdrawNotReady",
+      "msg": "No withdrawal requested, or notice period not over"
+    },
+    {
+      "code": 6029,
+      "name": "exceedsUnreserved",
+      "msg": "Amount exceeds unreserved vault funds"
+    },
+    {
+      "code": 6030,
       "name": "overflow",
       "msg": "Math overflow"
     }
@@ -2396,6 +2487,28 @@ export type CarePool = {
             "type": "u8"
           },
           {
+            "name": "reserved",
+            "docs": [
+              "Sum of active women's period caps: vault funds the sponsor cannot withdraw."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "withdrawNoticeSecs",
+            "docs": [
+              "Withdrawals of unreserved funds need advance notice (protects in-flight care)."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "pendingWithdraw",
+            "type": "u64"
+          },
+          {
+            "name": "withdrawUnlockAt",
+            "type": "i64"
+          },
+          {
             "name": "paused",
             "type": "bool"
           },
@@ -2518,6 +2631,46 @@ export type CarePool = {
           {
             "name": "feeBps",
             "type": "u16"
+          },
+          {
+            "name": "withdrawNoticeSecs",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "withdrawRequested",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "sponsor",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "unlockAt",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "withdrawn",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "sponsor",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
           }
         ]
       }

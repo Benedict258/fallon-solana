@@ -1070,6 +1070,61 @@
       ]
     },
     {
+      "name": "request_withdraw",
+      "docs": [
+        "Step 1 of a sponsor withdrawal: announce it. Payments keep flowing during the notice period."
+      ],
+      "discriminator": [
+        137,
+        95,
+        187,
+        96,
+        250,
+        138,
+        31,
+        182
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "signer": true,
+          "relations": [
+            "sponsor"
+          ]
+        },
+        {
+          "name": "sponsor",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  112,
+                  111,
+                  110,
+                  115,
+                  111,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "authority"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
+    },
+    {
       "name": "revoke_enrollment",
       "docs": [
         "Terminal. Signed by her Care Key, the sponsor authority, or the intermediary."
@@ -1489,6 +1544,10 @@
     },
     {
       "name": "withdraw",
+      "docs": [
+        "Step 2: after the notice period, withdraw up to the requested amount, never touching the",
+        "funds reserved for enrolled women's period caps."
+      ],
       "discriminator": [
         183,
         18,
@@ -1509,6 +1568,7 @@
         },
         {
           "name": "sponsor",
+          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -1561,12 +1621,7 @@
           "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
         }
       ],
-      "args": [
-        {
-          "name": "amount",
-          "type": "u64"
-        }
-      ]
+      "args": []
     }
   ],
   "accounts": [
@@ -1701,6 +1756,32 @@
         24,
         214
       ]
+    },
+    {
+      "name": "WithdrawRequested",
+      "discriminator": [
+        114,
+        16,
+        240,
+        206,
+        93,
+        128,
+        151,
+        39
+      ]
+    },
+    {
+      "name": "Withdrawn",
+      "discriminator": [
+        20,
+        89,
+        223,
+        198,
+        194,
+        124,
+        219,
+        13
+      ]
     }
   ],
   "errors": [
@@ -1732,7 +1813,7 @@
     {
       "code": 6005,
       "name": "FeeTooHigh",
-      "msg": "Platform fee above the 3% hard cap"
+      "msg": "Platform fee above the 5% hard cap"
     },
     {
       "code": 6006,
@@ -1846,6 +1927,16 @@
     },
     {
       "code": 6028,
+      "name": "WithdrawNotReady",
+      "msg": "No withdrawal requested, or notice period not over"
+    },
+    {
+      "code": 6029,
+      "name": "ExceedsUnreserved",
+      "msg": "Amount exceeds unreserved vault funds"
+    },
+    {
+      "code": 6030,
       "name": "Overflow",
       "msg": "Math overflow"
     }
@@ -2390,6 +2481,28 @@
             "type": "u8"
           },
           {
+            "name": "reserved",
+            "docs": [
+              "Sum of active women's period caps: vault funds the sponsor cannot withdraw."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "withdraw_notice_secs",
+            "docs": [
+              "Withdrawals of unreserved funds need advance notice (protects in-flight care)."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "pending_withdraw",
+            "type": "u64"
+          },
+          {
+            "name": "withdraw_unlock_at",
+            "type": "i64"
+          },
+          {
             "name": "paused",
             "type": "bool"
           },
@@ -2512,6 +2625,46 @@
           {
             "name": "fee_bps",
             "type": "u16"
+          },
+          {
+            "name": "withdraw_notice_secs",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "WithdrawRequested",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "sponsor",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "unlock_at",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Withdrawn",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "sponsor",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
           }
         ]
       }

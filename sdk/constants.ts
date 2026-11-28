@@ -20,7 +20,7 @@ export const serviceIndex = (s: ServiceName): number => SERVICES.indexOf(s);
 export const serviceMask = (...s: ServiceName[]): number => s.reduce((m, x) => m | (1 << serviceIndex(x)), 0);
 
 export const MAX_QUOTE_TTL_SECS = 3600;
-export const MAX_FEE_BPS = 300;
+export const MAX_FEE_BPS = 500;
 export const FUNDING_VAULT = 0;
 export const FUNDING_DELEGATION = 1;
 export const CONSENT_AGENT = 1;

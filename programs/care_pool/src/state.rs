@@ -13,7 +13,7 @@ pub const CLINIC_SEED: &[u8] = b"clinic";
 pub const SERVICE_CLASSES: usize = 4;
 pub const MAX_TEST_MINT: u64 = 50_000 * 1_000_000;
 pub const MAX_QUOTE_TTL: i64 = 60 * 60;
-pub const MAX_FEE_BPS: u16 = 300; // hard cap: 3%
+pub const MAX_FEE_BPS: u16 = 500; // hard cap: 5%
 pub const MERKLE_DEPTH: usize = 16;
 
 pub const FUNDING_VAULT: u8 = 0;
@@ -52,6 +52,12 @@ pub struct Sponsor {
     pub period_secs: i64,
     pub fee_bps: u16,
     pub funding_mode: u8,
+    /// Sum of active women's period caps: vault funds the sponsor cannot withdraw.
+    pub reserved: u64,
+    /// Withdrawals of unreserved funds need advance notice (protects in-flight care).
+    pub withdraw_notice_secs: i64,
+    pub pending_withdraw: u64,
+    pub withdraw_unlock_at: i64,
     pub paused: bool,
     pub total_funded: u64,
     pub total_paid: u64,

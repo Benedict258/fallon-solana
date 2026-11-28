@@ -35,6 +35,7 @@ pub struct SponsorPolicy {
     pub max_visits_per_period: u16,
     pub period_secs: i64,
     pub fee_bps: u16,
+    pub withdraw_notice_secs: i64,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
@@ -148,15 +149,36 @@ pub mod care_pool {
         Ok(())
     }
 
-    pub fn withdraw(ctx: Context<Withdraw>, amount: u64) -> Result<()> {
-        require!(amount > 0, CareError::ZeroAmount);
+    /// Step 1 of a sponsor withdrawal: announce it. Payments keep flowing during the notice period.
+    pub fn request_withdraw(ctx: Context<SponsorAdmin>, amount: u64) -> Result<()> {
+        let now = Clock::get()?.unix_timestamp;
+        let s = &mut ctx.accounts.sponsor;
+        s.pending_withdraw = amount; // 0 cancels
+        s.withdraw_unlock_at = if amount == 0 { 0 } else { now.saturating_add(s.withdraw_notice_secs) };
+        emit!(WithdrawRequested { sponsor: s.key(), amount, unlock_at: s.withdraw_unlock_at });
+        Ok(())
+    }
+
+    /// Step 2: after the notice period, withdraw up to the requested amount, never touching the
+    /// funds reserved for enrolled women's period caps.
+    pub fn withdraw(ctx: Context<Withdraw>) -> Result<()> {
+        let now = Clock::get()?.unix_timestamp;
         let s = &ctx.accounts.sponsor;
+        require!(s.pending_withdraw > 0 && s.withdraw_unlock_at > 0 && now >= s.withdraw_unlock_at, CareError::WithdrawNotReady);
+        let unreserved = ctx.accounts.vault.amount.saturating_sub(s.reserved);
+        let amount = s.pending_withdraw;
+        require!(amount <= unreserved, CareError::ExceedsUnreserved);
         let auth = s.authority;
         let seeds: &[&[u8]] = &[SPONSOR_SEED, auth.as_ref(), &[s.bump]];
         token::transfer(
             CpiContext::new_with_signer(anchor_spl::token::ID, Transfer { from: ctx.accounts.vault.to_account_info(), to: ctx.accounts.authority_ata.to_account_info(), authority: ctx.accounts.sponsor.to_account_info() }, &[seeds]),
             amount,
-        )
+        )?;
+        let s = &mut ctx.accounts.sponsor;
+        s.pending_withdraw = 0;
+        s.withdraw_unlock_at = 0;
+        emit!(Withdrawn { sponsor: s.key(), amount });
+        Ok(())
     }
 
     // ───────── clinics (sponsor-signed registry; verification simulated in the demo) ─────────
@@ -223,7 +245,10 @@ pub mod care_pool {
         if e.status == STATUS_PENDING {
             s.active_enrollments = s.active_enrollments.saturating_add(1);
             e.status = STATUS_ACTIVE;
+        } else {
+            s.reserved = s.reserved.saturating_sub(e.period_cap);
         }
+        s.reserved = s.reserved.saturating_add(p.period_cap);
         e.policy_nonce = p.policy_nonce;
         e.per_visit_cap = p.per_visit_cap;
         e.period_cap = p.period_cap;
@@ -243,6 +268,7 @@ pub mod care_pool {
         require!(by_her || k == s.authority || k == s.intermediary, CareError::Unauthorized);
         if e.status == STATUS_ACTIVE {
             s.active_enrollments = s.active_enrollments.saturating_sub(1);
+            s.reserved = s.reserved.saturating_sub(e.period_cap);
         }
         e.status = STATUS_REVOKED;
         emit!(EnrollmentRevoked { sponsor: s.key(), enrollment: e.key(), by_beneficiary: by_her });
@@ -421,6 +447,7 @@ fn check_sponsor_policy(p: &SponsorPolicy) -> Result<()> {
     require!(p.allowed_services != 0 && (p.allowed_services as usize) < (1 << SERVICE_CLASSES), CareError::InvalidPolicy);
     require!(p.max_per_visit > 0 && p.max_per_period >= p.max_per_visit && p.max_visits_per_period > 0, CareError::InvalidPolicy);
     require!(p.period_secs >= 60, CareError::InvalidPolicy);
+    require!(p.withdraw_notice_secs >= 0, CareError::InvalidPolicy);
     Ok(())
 }
 fn apply_sponsor_policy(s: &mut Sponsor, p: &SponsorPolicy) {
@@ -430,6 +457,7 @@ fn apply_sponsor_policy(s: &mut Sponsor, p: &SponsorPolicy) {
     s.max_visits_per_period = p.max_visits_per_period;
     s.period_secs = p.period_secs;
     s.fee_bps = p.fee_bps;
+    s.withdraw_notice_secs = p.withdraw_notice_secs;
 }
 
 // ───────── account contexts ─────────
@@ -506,7 +534,7 @@ pub struct Fund<'info> {
 #[derive(Accounts)]
 pub struct Withdraw<'info> {
     pub authority: Signer<'info>,
-    #[account(seeds = [SPONSOR_SEED, authority.key().as_ref()], bump = sponsor.bump, has_one = authority @ CareError::Unauthorized)]
+    #[account(mut, seeds = [SPONSOR_SEED, authority.key().as_ref()], bump = sponsor.bump, has_one = authority @ CareError::Unauthorized)]
     pub sponsor: Box<Account<'info, Sponsor>>,
     #[account(mut, seeds = [VAULT_SEED, sponsor.key().as_ref()], bump = sponsor.vault_bump)]
     pub vault: Account<'info, TokenAccount>,

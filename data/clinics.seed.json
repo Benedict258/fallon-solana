@@ -1,0 +1,41 @@
+{
+  "_note": "Demo directory. These clinics are SIMULATED for the hackathon (names are placeholders, not real partners). Prices are illustrative USD amounts. In production each entry comes from the Firecrawl directory builder and a sponsor/issuer review.",
+  "clinics": [
+    {
+      "id": "demo-clinic-a",
+      "name": "Demo Clinic A (simulated)",
+      "city": "Minna", "country": "NG", "lat": 9.6139, "lng": 6.5569,
+      "languages": ["en", "ha"],
+      "services": ["consultation", "diagnostics", "follow_up"],
+      "listPrices": { "consultation": [8, 12], "diagnostics": [20, 30], "follow_up": [5, 8] },
+      "basePrice": { "consultation": 10, "diagnostics": 24, "follow_up": 6 },
+      "slotLeadHours": 30,
+      "womanClinician": true,
+      "source": "seeded"
+    },
+    {
+      "id": "demo-clinic-b",
+      "name": "Demo Clinic B (simulated)",
+      "city": "Minna", "country": "NG", "lat": 9.5836, "lng": 6.5463,
+      "languages": ["en", "yo"],
+      "services": ["consultation", "diagnostics"],
+      "listPrices": { "consultation": [6, 10], "diagnostics": [18, 26] },
+      "basePrice": { "consultation": 8, "diagnostics": 22 },
+      "slotLeadHours": 72,
+      "womanClinician": false,
+      "source": "seeded"
+    },
+    {
+      "id": "demo-clinic-c",
+      "name": "Demo Clinic C (simulated)",
+      "city": "Minna", "country": "NG", "lat": 9.6500, "lng": 6.4700,
+      "languages": ["en"],
+      "services": ["consultation", "follow_up"],
+      "listPrices": { "consultation": [10, 15], "follow_up": [6, 9] },
+      "basePrice": { "consultation": 12, "follow_up": 7 },
+      "slotLeadHours": 6,
+      "womanClinician": true,
+      "source": "seeded"
+    }
+  ]
+}

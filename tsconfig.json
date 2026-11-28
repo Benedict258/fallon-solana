@@ -9,5 +9,5 @@
     "strict": true,
     "skipLibCheck": true
   },
-  "include": ["sdk", "tests", "scripts", "api"]
+  "include": ["sdk", "tests", "scripts", "api", "server"]
 }

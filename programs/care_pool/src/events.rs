@@ -33,3 +33,9 @@ pub struct PaymentReceipt {
     pub leaf_index: u32,
     pub receipts_root: [u8; 32],
 }
+
+#[event]
+pub struct WithdrawRequested { pub sponsor: Pubkey, pub amount: u64, pub unlock_at: i64 }
+
+#[event]
+pub struct Withdrawn { pub sponsor: Pubkey, pub amount: u64 }

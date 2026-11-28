@@ -6,3 +6,4 @@ export * from "./subscriptions";
 export * from "./client";
 export * from "./rules";
 export * from "./api-types";
+export * from "./share";

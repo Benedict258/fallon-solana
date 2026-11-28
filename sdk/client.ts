@@ -19,6 +19,8 @@ export interface SponsorView {
   address: string; authority: string; intermediary: string; name: string;
   allowedServices: number; maxPerVisit: string; maxPerPeriod: string; maxVisitsPerPeriod: number; periodSecs: number;
   feeBps: number; fundingMode: "vault" | "delegation"; paused: boolean;
+  /** Vault funds reserved for active women's period caps (not withdrawable). */
+  reserved: string; withdrawNoticeSecs: number; pendingWithdraw: string; withdrawUnlockAt: number;
   totalFunded: string; totalPaid: string; totalFees: string; payments: number;
   enrolled: number; activeEnrollments: number; clinics: number;
   byService: { service: string; count: number; amount: string }[];
@@ -85,7 +87,7 @@ export class CarePoolClient {
     return this.program.methods.mintTestUsdc(bn(amount)).accountsPartial({ payer, recipient, config: this.config, mint: this.mint, recipientAta: P.ata(recipient, this.mint) }).instruction();
   }
   private policyArg(p: SponsorPolicyInput) {
-    return { allowedServices: p.allowedServices, maxPerVisit: bn(p.maxPerVisit), maxPerPeriod: bn(p.maxPerPeriod), maxVisitsPerPeriod: p.maxVisitsPerPeriod, periodSecs: bn(p.periodSecs), feeBps: p.feeBps };
+    return { allowedServices: p.allowedServices, maxPerVisit: bn(p.maxPerVisit), maxPerPeriod: bn(p.maxPerPeriod), maxVisitsPerPeriod: p.maxVisitsPerPeriod, periodSecs: bn(p.periodSecs), feeBps: p.feeBps, withdrawNoticeSecs: bn(p.withdrawNoticeSecs ?? 7 * 86400) };
   }
   createSponsor(authority: PublicKey, o: { name: string; intermediary: PublicKey; fundingMode: number; policy: SponsorPolicyInput }) {
     const sponsor = this.sponsorOf(authority);
@@ -101,9 +103,13 @@ export class CarePoolClient {
   fund(funder: PublicKey, sponsor: PublicKey, amount: bigint) {
     return this.program.methods.fund(bn(amount)).accountsPartial({ funder, funderAta: P.ata(funder, this.mint), sponsor, vault: this.vaultOf(sponsor) }).instruction();
   }
-  withdraw(authority: PublicKey, amount: bigint) {
+  /** Announce a withdrawal of unreserved funds (0 cancels). Executable after the notice period. */
+  requestWithdraw(authority: PublicKey, amount: bigint) {
+    return this.program.methods.requestWithdraw(bn(amount)).accountsPartial({ authority, sponsor: this.sponsorOf(authority) }).instruction();
+  }
+  withdraw(authority: PublicKey) {
     const sponsor = this.sponsorOf(authority);
-    return this.program.methods.withdraw(bn(amount)).accountsPartial({ authority, sponsor, vault: this.vaultOf(sponsor), authorityAta: P.ata(authority, this.mint) }).instruction();
+    return this.program.methods.withdraw().accountsPartial({ authority, sponsor, vault: this.vaultOf(sponsor), authorityAta: P.ata(authority, this.mint) }).instruction();
   }
   registerClinic(authority: PublicKey, o: { quoteKey: PublicKey; payout: PublicKey; name: string; services: number; verifiedUntil: number; verificationRef: Uint8Array }) {
     const sponsor = this.sponsorOf(authority);
@@ -196,6 +202,7 @@ export class CarePoolClient {
       address: sponsor.toBase58(), authority: a.authority.toBase58(), intermediary: a.intermediary.toBase58(), name: fromName32(a.name),
       allowedServices: a.allowedServices, maxPerVisit: s(a.maxPerVisit), maxPerPeriod: s(a.maxPerPeriod), maxVisitsPerPeriod: a.maxVisitsPerPeriod, periodSecs: a.periodSecs.toNumber(),
       feeBps: a.feeBps, fundingMode: mode, paused: a.paused,
+      reserved: s(a.reserved), withdrawNoticeSecs: a.withdrawNoticeSecs.toNumber(), pendingWithdraw: s(a.pendingWithdraw), withdrawUnlockAt: a.withdrawUnlockAt.toNumber(),
       totalFunded: s(a.totalFunded), totalPaid: s(a.totalPaid), totalFees: s(a.totalFees), payments: a.payments.toNumber(),
       enrolled: a.enrolled, activeEnrollments: a.activeEnrollments, clinics: a.clinics,
       byService: SERVICES.map((n, i) => ({ service: n, count: a.serviceCount[i], amount: s(a.serviceAmount[i]) })),
@@ -267,5 +274,5 @@ export class CarePoolClient {
   }
 }
 
-export interface SponsorPolicyInput { allowedServices: number; maxPerVisit: bigint; maxPerPeriod: bigint; maxVisitsPerPeriod: number; periodSecs: number; feeBps: number }
+export interface SponsorPolicyInput { allowedServices: number; maxPerVisit: bigint; maxPerPeriod: bigint; maxVisitsPerPeriod: number; periodSecs: number; feeBps: number; withdrawNoticeSecs?: number }
 export interface CarePolicyInput { policyNonce: bigint | number; perVisitCap: bigint; periodCap: bigint; autoPayThreshold: bigint; maxVisitsPerPeriod: number; consentBits: number }
