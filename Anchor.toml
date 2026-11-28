@@ -24,3 +24,7 @@ rpc_port = 8999
 faucet_port = 9990
 gossip_port = 8401
 dynamic_port_range = "8402-8500"
+
+[[test.genesis]]
+address = "De1egAFMkMWZSN5rYXRj9CAdheBamobVNubTsi9avR44"
+program = "tests/fixtures/subscriptions.so"

@@ -12,44 +12,52 @@ pub enum CareError {
     FaucetLimit,
     #[msg("Invalid policy values")]
     InvalidPolicy,
+    #[msg("Platform fee above the 3% hard cap")]
+    FeeTooHigh,
     #[msg("Sponsor pool is paused")]
-    SponsorPaused,
-    #[msg("Enrollment has not been accepted by the beneficiary")]
-    NotAccepted,
+    Paused,
+    #[msg("Enrollment not active (no policy signed yet)")]
+    NotActive,
     #[msg("Enrollment revoked")]
-    EnrollmentRevoked,
-    #[msg("Beneficiary has switched the agent off")]
-    AgentDisabled,
+    Revoked,
+    #[msg("She has not consented to agent payments")]
+    AgentNotConsented,
     #[msg("Enrollment expired")]
     EnrollmentExpired,
+    #[msg("Policy nonce must increase")]
+    StalePolicy,
     #[msg("Caps exceed the sponsor policy")]
     CapsAboveSponsorPolicy,
     #[msg("Clinic is revoked or inactive")]
     ClinicInactive,
     #[msg("Clinic verification expired")]
-    ClinicVerificationExpired,
+    AttestationInvalid,
     #[msg("Clinic does not belong to this sponsor")]
     ClinicSponsorMismatch,
     #[msg("Service not offered by clinic or not covered by sponsor")]
     ServiceNotCovered,
-    #[msg("Payment exceeds the per-payment cap")]
-    PerPaymentCapExceeded,
+    #[msg("Payment exceeds the per-visit cap")]
+    OverVisitCap,
     #[msg("Payment exceeds the remaining cap for this period")]
-    PeriodCapExceeded,
-    #[msg("Beneficiary approval required (first payment to this clinic or above auto-approve threshold)")]
+    OverPeriodCap,
+    #[msg("Visit limit for this period reached")]
+    VisitLimit,
+    #[msg("Approval from her Care Key required (first payment, or above her auto-pay threshold)")]
     ApprovalRequired,
-    #[msg("Missing or malformed Ed25519 quote signature instruction")]
-    MissingQuoteSignature,
-    #[msg("Quote was not signed by the clinic's registered key")]
-    QuoteSignerMismatch,
-    #[msg("Quote contents do not match the payment")]
-    QuoteMismatch,
+    #[msg("No valid clinic signature over this quote")]
+    BadQuoteSig,
+    #[msg("Approval signature missing, wrong or expired")]
+    BadApprovalSig,
+    #[msg("Quote nonce does not match the enrollment's next nonce")]
+    BadNonce,
     #[msg("Quote expired or expiry too far in the future")]
     QuoteExpired,
     #[msg("Payout account does not match the clinic")]
-    PayoutMismatch,
-    #[msg("Invalid trust account")]
-    InvalidTrust,
+    WrongPayee,
+    #[msg("Wrong mint")]
+    WrongMint,
+    #[msg("Wrong funding accounts for this sponsor's funding mode")]
+    WrongFundingAccounts,
     #[msg("Math overflow")]
     Overflow,
 }

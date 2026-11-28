@@ -10,17 +10,22 @@ export const SEEDS = {
   vault: "vault",
   enrollment: "enrollment",
   clinic: "clinic",
-  trust: "trust",
-  receipt: "receipt",
+  pool: "pool",
 } as const;
 
 /** Coarse service classes. The sponsor only ever sees these four buckets. */
-export const SERVICES = ["consultation", "lab_test", "imaging", "medication"] as const;
+export const SERVICES = ["consultation", "diagnostics", "follow_up", "supplies"] as const;
 export type ServiceName = (typeof SERVICES)[number];
 export const serviceIndex = (s: ServiceName): number => SERVICES.indexOf(s);
 export const serviceMask = (...s: ServiceName[]): number => s.reduce((m, x) => m | (1 << serviceIndex(x)), 0);
 
 export const MAX_QUOTE_TTL_SECS = 3600;
+export const MAX_FEE_BPS = 300;
+export const FUNDING_VAULT = 0;
+export const FUNDING_DELEGATION = 1;
+export const CONSENT_AGENT = 1;
+export const CONSENT_SHARE = 2;
+export const STATUS = ["pending", "active", "revoked"] as const;
 
 export const toUnits = (usd: number): bigint => BigInt(Math.round(usd * 10 ** USDC_DECIMALS));
 export const fromUnits = (u: bigint | number | string): number => Number(BigInt(u.toString())) / 10 ** USDC_DECIMALS;

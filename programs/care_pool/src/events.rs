@@ -7,22 +7,29 @@ pub struct PoolFunded { pub sponsor: Pubkey, pub amount: u64, pub total_funded: 
 pub struct Enrolled { pub sponsor: Pubkey, pub enrollment: Pubkey }
 
 #[event]
-pub struct ConsentUpdated { pub enrollment: Pubkey, pub per_payment_cap: u64, pub period_cap: u64, pub auto_approve_max: u64, pub agent_enabled: bool }
+pub struct PolicySet { pub enrollment: Pubkey, pub policy_nonce: u64, pub per_visit_cap: u64, pub period_cap: u64, pub auto_pay_threshold: u64, pub max_visits_per_period: u16, pub consent_bits: u8 }
 
 #[event]
-pub struct EnrollmentRevoked { pub sponsor: Pubkey, pub enrollment: Pubkey }
+pub struct EnrollmentRevoked { pub sponsor: Pubkey, pub enrollment: Pubkey, pub by_beneficiary: bool }
 
 #[event]
 pub struct ClinicUpdated { pub sponsor: Pubkey, pub clinic: Pubkey, pub active: bool }
 
-/// Note: deliberately carries no beneficiary key and no free text.
+/// One per payment. Carries no free text and no health data.
 #[event]
-pub struct CarePaid {
+pub struct PaymentReceipt {
     pub sponsor: Pubkey,
+    pub enrollment: Pubkey,
     pub clinic: Pubkey,
+    pub nonce: u64,
     pub amount: u64,
+    pub fee: u64,
     pub service: u8,
-    pub commitment: [u8; 32],
+    pub slot_start: i64,
+    pub share_scope_hash: [u8; 32],
+    pub decision_digest: [u8; 32],
     pub user_approved: bool,
-    pub receipt_chain: [u8; 32],
+    pub leaf: [u8; 32],
+    pub leaf_index: u32,
+    pub receipts_root: [u8; 32],
 }

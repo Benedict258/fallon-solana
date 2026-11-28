@@ -1,6 +1,6 @@
 /** Shapes of the Fallon HTTP API (see README "API"). Shared by the server and any frontend. */
 import type { SignedQuote } from "./quote";
-import type { ClinicView, EnrollmentView, ReceiptView, SponsorView } from "./client";
+import type { ClinicView, EnrollmentView, PaymentReceiptEvent, SponsorView } from "./client";
 import type { CycleSummary } from "./rules";
 
 export interface AppConfig {
@@ -55,4 +55,4 @@ export type PayResponse =
   | { mode: "paid"; signature: string; receipt: string; commitmentSalt: string; explorer: string }
   | { mode: "needs_signature"; transaction: string; receipt: string; commitmentSalt: string; reason: string };
 
-export type { SignedQuote, ClinicView, EnrollmentView, ReceiptView, SponsorView, CycleSummary };
+export type { SignedQuote, ClinicView, EnrollmentView, PaymentReceiptEvent, SponsorView, CycleSummary };

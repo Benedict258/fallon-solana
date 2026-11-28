@@ -8,101 +8,6 @@
   },
   "instructions": [
     {
-      "name": "accept_enrollment",
-      "docs": [
-        "The beneficiary signs her own caps. First call = on-chain consent; later calls change caps."
-      ],
-      "discriminator": [
-        1,
-        1,
-        178,
-        126,
-        183,
-        40,
-        80,
-        215
-      ],
-      "accounts": [
-        {
-          "name": "beneficiary",
-          "signer": true,
-          "relations": [
-            "enrollment"
-          ]
-        },
-        {
-          "name": "sponsor",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  115,
-                  112,
-                  111,
-                  110,
-                  115,
-                  111,
-                  114
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "sponsor.authority",
-                "account": "Sponsor"
-              }
-            ]
-          }
-        },
-        {
-          "name": "enrollment",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  101,
-                  110,
-                  114,
-                  111,
-                  108,
-                  108,
-                  109,
-                  101,
-                  110,
-                  116
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "sponsor"
-              },
-              {
-                "kind": "account",
-                "path": "beneficiary"
-              }
-            ]
-          }
-        }
-      ],
-      "args": [
-        {
-          "name": "per_payment_cap",
-          "type": "u64"
-        },
-        {
-          "name": "period_cap",
-          "type": "u64"
-        },
-        {
-          "name": "auto_approve_max",
-          "type": "u64"
-        }
-      ]
-    },
-    {
       "name": "create_sponsor",
       "discriminator": [
         13,
@@ -210,31 +115,28 @@
           }
         },
         {
-          "name": "enroller",
+          "name": "intermediary",
           "type": "pubkey"
         },
         {
-          "name": "allowed_services",
+          "name": "funding_mode",
           "type": "u8"
         },
         {
-          "name": "max_per_payment",
-          "type": "u64"
-        },
-        {
-          "name": "max_per_period",
-          "type": "u64"
-        },
-        {
-          "name": "period_secs",
-          "type": "i64"
+          "name": "policy",
+          "type": {
+            "defined": {
+              "name": "SponsorPolicy"
+            }
+          }
         }
       ]
     },
     {
       "name": "enroll",
       "docs": [
-        "The intermediary enrols a pseudonymous wallet. The sponsor never needs to know who it is."
+        "The intermediary vouches for a Care Key (it co-signs; a relayer pays fees). The sponsor",
+        "never learns who the woman is."
       ],
       "discriminator": [
         58,
@@ -248,8 +150,12 @@
       ],
       "accounts": [
         {
-          "name": "enroller",
+          "name": "payer",
           "writable": true,
+          "signer": true
+        },
+        {
+          "name": "intermediary",
           "signer": true,
           "relations": [
             "sponsor"
@@ -306,7 +212,7 @@
               },
               {
                 "kind": "arg",
-                "path": "beneficiary"
+                "path": "care_key"
               }
             ]
           }
@@ -318,7 +224,7 @@
       ],
       "args": [
         {
-          "name": "beneficiary",
+          "name": "care_key",
           "type": "pubkey"
         },
         {
@@ -330,7 +236,7 @@
     {
       "name": "fund",
       "docs": [
-        "Anyone may top up a sponsor's pool."
+        "Vault mode: anyone may top up the sponsor's pre-funded vault."
       ],
       "discriminator": [
         218,
@@ -477,13 +383,17 @@
         {
           "name": "agent",
           "type": "pubkey"
+        },
+        {
+          "name": "fee_treasury",
+          "type": "pubkey"
         }
       ]
     },
     {
       "name": "mint_test_usdc",
       "docs": [
-        "Devnet-only test USDC faucet (the mint is a program PDA; no real value)."
+        "Devnet-only test USDC faucet (program-PDA mint; no real value)."
       ],
       "discriminator": [
         118,
@@ -723,18 +633,16 @@
           }
         },
         {
-          "name": "vault",
-          "writable": true,
+          "name": "pool",
           "pda": {
             "seeds": [
               {
                 "kind": "const",
                 "value": [
-                  118,
-                  97,
-                  117,
-                  108,
-                  116
+                  112,
+                  111,
+                  111,
+                  108
                 ]
               },
               {
@@ -743,6 +651,14 @@
               }
             ]
           }
+        },
+        {
+          "name": "vault",
+          "docs": [
+            "Vault mode only."
+          ],
+          "writable": true,
+          "optional": true
         },
         {
           "name": "enrollment",
@@ -770,7 +686,7 @@
               },
               {
                 "kind": "account",
-                "path": "enrollment.beneficiary",
+                "path": "enrollment.care_key",
                 "account": "Enrollment"
               }
             ]
@@ -797,8 +713,219 @@
               },
               {
                 "kind": "account",
-                "path": "clinic.signing_key",
+                "path": "clinic.quote_key",
                 "account": "Clinic"
+              }
+            ]
+          }
+        },
+        {
+          "name": "clinic_ata",
+          "writable": true
+        },
+        {
+          "name": "fee_ata",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "account",
+                "path": "config.fee_treasury",
+                "account": "Config"
+              },
+              {
+                "kind": "const",
+                "value": [
+                  6,
+                  221,
+                  246,
+                  225,
+                  215,
+                  101,
+                  161,
+                  147,
+                  217,
+                  203,
+                  225,
+                  70,
+                  206,
+                  235,
+                  121,
+                  172,
+                  28,
+                  180,
+                  133,
+                  237,
+                  95,
+                  91,
+                  55,
+                  145,
+                  58,
+                  140,
+                  245,
+                  133,
+                  126,
+                  255,
+                  0,
+                  169
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "mint"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                140,
+                151,
+                37,
+                143,
+                78,
+                36,
+                137,
+                241,
+                187,
+                61,
+                16,
+                41,
+                20,
+                142,
+                13,
+                131,
+                11,
+                90,
+                19,
+                153,
+                218,
+                255,
+                16,
+                132,
+                4,
+                142,
+                123,
+                216,
+                219,
+                233,
+                248,
+                89
+              ]
+            }
+          }
+        },
+        {
+          "name": "instructions",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "a",
+          "type": {
+            "defined": {
+              "name": "PayArgs"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_clinic",
+      "discriminator": [
+        52,
+        211,
+        197,
+        147,
+        96,
+        246,
+        11,
+        193
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "sponsor"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "mint",
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "sponsor",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  112,
+                  111,
+                  110,
+                  115,
+                  111,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "authority"
+              }
+            ]
+          }
+        },
+        {
+          "name": "clinic",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  108,
+                  105,
+                  110,
+                  105,
+                  99
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "sponsor"
+              },
+              {
+                "kind": "arg",
+                "path": "quote_key"
               }
             ]
           }
@@ -807,7 +934,7 @@
           "name": "payout"
         },
         {
-          "name": "clinic_ata",
+          "name": "payee_ata",
           "writable": true,
           "pda": {
             "seeds": [
@@ -897,71 +1024,6 @@
           }
         },
         {
-          "name": "receipt",
-          "docs": [
-            "Replay guard: a quote id can be paid once per clinic."
-          ],
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  114,
-                  101,
-                  99,
-                  101,
-                  105,
-                  112,
-                  116
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "clinic"
-              },
-              {
-                "kind": "arg",
-                "path": "quote_id"
-              }
-            ]
-          }
-        },
-        {
-          "name": "trust",
-          "optional": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  116,
-                  114,
-                  117,
-                  115,
-                  116
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "enrollment"
-              },
-              {
-                "kind": "account",
-                "path": "clinic"
-              }
-            ]
-          }
-        },
-        {
-          "name": "beneficiary",
-          "signer": true,
-          "optional": true
-        },
-        {
-          "name": "instructions"
-        },
-        {
           "name": "token_program",
           "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
         },
@@ -976,126 +1038,7 @@
       ],
       "args": [
         {
-          "name": "quote_id",
-          "type": {
-            "array": [
-              "u8",
-              16
-            ]
-          }
-        },
-        {
-          "name": "amount",
-          "type": "u64"
-        },
-        {
-          "name": "service",
-          "type": "u8"
-        },
-        {
-          "name": "quote_expires_at",
-          "type": "i64"
-        },
-        {
-          "name": "commitment",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "register_clinic",
-      "docs": [
-        "Sponsor-signed clinic registry. In the hackathon build the verification behind",
-        "`verification_ref` is simulated; the on-chain rule is: only registered, active,",
-        "unexpired clinics can ever receive money."
-      ],
-      "discriminator": [
-        52,
-        211,
-        197,
-        147,
-        96,
-        246,
-        11,
-        193
-      ],
-      "accounts": [
-        {
-          "name": "authority",
-          "writable": true,
-          "signer": true,
-          "relations": [
-            "sponsor"
-          ]
-        },
-        {
-          "name": "sponsor",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  115,
-                  112,
-                  111,
-                  110,
-                  115,
-                  111,
-                  114
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "authority"
-              }
-            ]
-          }
-        },
-        {
-          "name": "clinic",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  99,
-                  108,
-                  105,
-                  110,
-                  105,
-                  99
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "sponsor"
-              },
-              {
-                "kind": "arg",
-                "path": "signing_key"
-              }
-            ]
-          }
-        },
-        {
-          "name": "system_program",
-          "address": "11111111111111111111111111111111"
-        }
-      ],
-      "args": [
-        {
-          "name": "signing_key",
-          "type": "pubkey"
-        },
-        {
-          "name": "payout",
+          "name": "quote_key",
           "type": "pubkey"
         },
         {
@@ -1129,7 +1072,7 @@
     {
       "name": "revoke_enrollment",
       "docs": [
-        "Sponsor or enroller ends an enrolment (terminal)."
+        "Terminal. Signed by her Care Key, the sponsor authority, or the intermediary."
       ],
       "discriminator": [
         153,
@@ -1197,7 +1140,7 @@
               },
               {
                 "kind": "account",
-                "path": "enrollment.beneficiary",
+                "path": "enrollment.care_key",
                 "account": "Enrollment"
               }
             ]
@@ -1250,93 +1193,10 @@
         {
           "name": "agent",
           "type": "pubkey"
-        }
-      ]
-    },
-    {
-      "name": "set_agent_enabled",
-      "docs": [
-        "Her live kill-switch for the agent."
-      ],
-      "discriminator": [
-        136,
-        10,
-        139,
-        0,
-        69,
-        101,
-        113,
-        207
-      ],
-      "accounts": [
-        {
-          "name": "beneficiary",
-          "signer": true,
-          "relations": [
-            "enrollment"
-          ]
         },
         {
-          "name": "sponsor",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  115,
-                  112,
-                  111,
-                  110,
-                  115,
-                  111,
-                  114
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "sponsor.authority",
-                "account": "Sponsor"
-              }
-            ]
-          }
-        },
-        {
-          "name": "enrollment",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  101,
-                  110,
-                  114,
-                  111,
-                  108,
-                  108,
-                  109,
-                  101,
-                  110,
-                  116
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "sponsor"
-              },
-              {
-                "kind": "account",
-                "path": "beneficiary"
-              }
-            ]
-          }
-        }
-      ],
-      "args": [
-        {
-          "name": "enabled",
-          "type": "bool"
+          "name": "fee_treasury",
+          "type": "pubkey"
         }
       ]
     },
@@ -1405,7 +1265,7 @@
               },
               {
                 "kind": "account",
-                "path": "clinic.signing_key",
+                "path": "clinic.quote_key",
                 "account": "Clinic"
               }
             ]
@@ -1415,109 +1275,6 @@
       "args": [
         {
           "name": "active",
-          "type": "bool"
-        }
-      ]
-    },
-    {
-      "name": "set_clinic_trust",
-      "docs": [
-        "Trust (or untrust) a clinic for small auto-approved payments."
-      ],
-      "discriminator": [
-        132,
-        199,
-        92,
-        204,
-        183,
-        34,
-        84,
-        178
-      ],
-      "accounts": [
-        {
-          "name": "payer",
-          "docs": [
-            "Fee payer (may be the agent relaying her signed transaction)."
-          ],
-          "writable": true,
-          "signer": true
-        },
-        {
-          "name": "beneficiary",
-          "signer": true,
-          "relations": [
-            "enrollment"
-          ]
-        },
-        {
-          "name": "enrollment",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  101,
-                  110,
-                  114,
-                  111,
-                  108,
-                  108,
-                  109,
-                  101,
-                  110,
-                  116
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "enrollment.sponsor",
-                "account": "Enrollment"
-              },
-              {
-                "kind": "account",
-                "path": "beneficiary"
-              }
-            ]
-          }
-        },
-        {
-          "name": "clinic"
-        },
-        {
-          "name": "trust",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  116,
-                  114,
-                  117,
-                  115,
-                  116
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "enrollment"
-              },
-              {
-                "kind": "account",
-                "path": "clinic"
-              }
-            ]
-          }
-        },
-        {
-          "name": "system_program",
-          "address": "11111111111111111111111111111111"
-        }
-      ],
-      "args": [
-        {
-          "name": "trusted",
           "type": "bool"
         }
       ]
@@ -1575,16 +1332,108 @@
       ]
     },
     {
-      "name": "update_policy",
+      "name": "set_policy",
+      "docs": [
+        "Her Care Key co-signs her own spending policy (no SOL needed; relayer pays).",
+        "The first call activates the enrolment; `policy_nonce` must strictly increase."
+      ],
       "discriminator": [
-        212,
-        245,
-        246,
-        7,
-        163,
-        151,
-        18,
-        57
+        40,
+        133,
+        12,
+        157,
+        235,
+        202,
+        2,
+        132
+      ],
+      "accounts": [
+        {
+          "name": "care_key",
+          "signer": true,
+          "relations": [
+            "enrollment"
+          ]
+        },
+        {
+          "name": "sponsor",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  112,
+                  111,
+                  110,
+                  115,
+                  111,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "sponsor.authority",
+                "account": "Sponsor"
+              }
+            ]
+          }
+        },
+        {
+          "name": "enrollment",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  110,
+                  114,
+                  111,
+                  108,
+                  108,
+                  109,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "sponsor"
+              },
+              {
+                "kind": "account",
+                "path": "care_key"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "p",
+          "type": {
+            "defined": {
+              "name": "CarePolicy"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_sponsor",
+      "discriminator": [
+        161,
+        38,
+        99,
+        115,
+        88,
+        92,
+        98,
+        97
       ],
       "accounts": [
         {
@@ -1621,32 +1470,25 @@
       ],
       "args": [
         {
-          "name": "enroller",
+          "name": "intermediary",
           "type": "pubkey"
         },
         {
-          "name": "allowed_services",
+          "name": "funding_mode",
           "type": "u8"
         },
         {
-          "name": "max_per_payment",
-          "type": "u64"
-        },
-        {
-          "name": "max_per_period",
-          "type": "u64"
-        },
-        {
-          "name": "period_secs",
-          "type": "i64"
+          "name": "policy",
+          "type": {
+            "defined": {
+              "name": "SponsorPolicy"
+            }
+          }
         }
       ]
     },
     {
       "name": "withdraw",
-      "docs": [
-        "Sponsor withdraws unspent funds back to its own token account."
-      ],
       "discriminator": [
         183,
         18,
@@ -1742,19 +1584,6 @@
       ]
     },
     {
-      "name": "ClinicTrust",
-      "discriminator": [
-        146,
-        160,
-        184,
-        142,
-        41,
-        102,
-        181,
-        98
-      ]
-    },
-    {
       "name": "Config",
       "discriminator": [
         155,
@@ -1781,19 +1610,6 @@
       ]
     },
     {
-      "name": "Receipt",
-      "discriminator": [
-        39,
-        154,
-        73,
-        106,
-        80,
-        102,
-        145,
-        153
-      ]
-    },
-    {
       "name": "Sponsor",
       "discriminator": [
         19,
@@ -1809,19 +1625,6 @@
   ],
   "events": [
     {
-      "name": "CarePaid",
-      "discriminator": [
-        118,
-        250,
-        93,
-        99,
-        85,
-        142,
-        68,
-        142
-      ]
-    },
-    {
       "name": "ClinicUpdated",
       "discriminator": [
         142,
@@ -1832,19 +1635,6 @@
         119,
         112,
         194
-      ]
-    },
-    {
-      "name": "ConsentUpdated",
-      "discriminator": [
-        61,
-        124,
-        224,
-        3,
-        170,
-        177,
-        128,
-        187
       ]
     },
     {
@@ -1871,6 +1661,32 @@
         168,
         223,
         101
+      ]
+    },
+    {
+      "name": "PaymentReceipt",
+      "discriminator": [
+        251,
+        43,
+        223,
+        23,
+        210,
+        4,
+        32,
+        187
+      ]
+    },
+    {
+      "name": "PolicySet",
+      "discriminator": [
+        126,
+        246,
+        69,
+        48,
+        9,
+        240,
+        226,
+        52
       ]
     },
     {
@@ -1915,151 +1731,154 @@
     },
     {
       "code": 6005,
-      "name": "SponsorPaused",
-      "msg": "Sponsor pool is paused"
+      "name": "FeeTooHigh",
+      "msg": "Platform fee above the 3% hard cap"
     },
     {
       "code": 6006,
-      "name": "NotAccepted",
-      "msg": "Enrollment has not been accepted by the beneficiary"
+      "name": "Paused",
+      "msg": "Sponsor pool is paused"
     },
     {
       "code": 6007,
-      "name": "EnrollmentRevoked",
-      "msg": "Enrollment revoked"
+      "name": "NotActive",
+      "msg": "Enrollment not active (no policy signed yet)"
     },
     {
       "code": 6008,
-      "name": "AgentDisabled",
-      "msg": "Beneficiary has switched the agent off"
+      "name": "Revoked",
+      "msg": "Enrollment revoked"
     },
     {
       "code": 6009,
+      "name": "AgentNotConsented",
+      "msg": "She has not consented to agent payments"
+    },
+    {
+      "code": 6010,
       "name": "EnrollmentExpired",
       "msg": "Enrollment expired"
     },
     {
-      "code": 6010,
+      "code": 6011,
+      "name": "StalePolicy",
+      "msg": "Policy nonce must increase"
+    },
+    {
+      "code": 6012,
       "name": "CapsAboveSponsorPolicy",
       "msg": "Caps exceed the sponsor policy"
     },
     {
-      "code": 6011,
+      "code": 6013,
       "name": "ClinicInactive",
       "msg": "Clinic is revoked or inactive"
     },
     {
-      "code": 6012,
-      "name": "ClinicVerificationExpired",
+      "code": 6014,
+      "name": "AttestationInvalid",
       "msg": "Clinic verification expired"
     },
     {
-      "code": 6013,
+      "code": 6015,
       "name": "ClinicSponsorMismatch",
       "msg": "Clinic does not belong to this sponsor"
     },
     {
-      "code": 6014,
+      "code": 6016,
       "name": "ServiceNotCovered",
       "msg": "Service not offered by clinic or not covered by sponsor"
     },
     {
-      "code": 6015,
-      "name": "PerPaymentCapExceeded",
-      "msg": "Payment exceeds the per-payment cap"
-    },
-    {
-      "code": 6016,
-      "name": "PeriodCapExceeded",
-      "msg": "Payment exceeds the remaining cap for this period"
-    },
-    {
       "code": 6017,
-      "name": "ApprovalRequired",
-      "msg": "Beneficiary approval required (first payment to this clinic or above auto-approve threshold)"
+      "name": "OverVisitCap",
+      "msg": "Payment exceeds the per-visit cap"
     },
     {
       "code": 6018,
-      "name": "MissingQuoteSignature",
-      "msg": "Missing or malformed Ed25519 quote signature instruction"
+      "name": "OverPeriodCap",
+      "msg": "Payment exceeds the remaining cap for this period"
     },
     {
       "code": 6019,
-      "name": "QuoteSignerMismatch",
-      "msg": "Quote was not signed by the clinic's registered key"
+      "name": "VisitLimit",
+      "msg": "Visit limit for this period reached"
     },
     {
       "code": 6020,
-      "name": "QuoteMismatch",
-      "msg": "Quote contents do not match the payment"
+      "name": "ApprovalRequired",
+      "msg": "Approval from her Care Key required (first payment, or above her auto-pay threshold)"
     },
     {
       "code": 6021,
+      "name": "BadQuoteSig",
+      "msg": "No valid clinic signature over this quote"
+    },
+    {
+      "code": 6022,
+      "name": "BadApprovalSig",
+      "msg": "Approval signature missing, wrong or expired"
+    },
+    {
+      "code": 6023,
+      "name": "BadNonce",
+      "msg": "Quote nonce does not match the enrollment's next nonce"
+    },
+    {
+      "code": 6024,
       "name": "QuoteExpired",
       "msg": "Quote expired or expiry too far in the future"
     },
     {
-      "code": 6022,
-      "name": "PayoutMismatch",
+      "code": 6025,
+      "name": "WrongPayee",
       "msg": "Payout account does not match the clinic"
     },
     {
-      "code": 6023,
-      "name": "InvalidTrust",
-      "msg": "Invalid trust account"
+      "code": 6026,
+      "name": "WrongMint",
+      "msg": "Wrong mint"
     },
     {
-      "code": 6024,
+      "code": 6027,
+      "name": "WrongFundingAccounts",
+      "msg": "Wrong funding accounts for this sponsor's funding mode"
+    },
+    {
+      "code": 6028,
       "name": "Overflow",
       "msg": "Math overflow"
     }
   ],
   "types": [
     {
-      "name": "CarePaid",
-      "docs": [
-        "Note: deliberately carries no beneficiary key and no free text."
-      ],
+      "name": "CarePolicy",
       "type": {
         "kind": "struct",
         "fields": [
           {
-            "name": "sponsor",
-            "type": "pubkey"
-          },
-          {
-            "name": "clinic",
-            "type": "pubkey"
-          },
-          {
-            "name": "amount",
+            "name": "policy_nonce",
             "type": "u64"
           },
           {
-            "name": "service",
+            "name": "per_visit_cap",
+            "type": "u64"
+          },
+          {
+            "name": "period_cap",
+            "type": "u64"
+          },
+          {
+            "name": "auto_pay_threshold",
+            "type": "u64"
+          },
+          {
+            "name": "max_visits_per_period",
+            "type": "u16"
+          },
+          {
+            "name": "consent_bits",
             "type": "u8"
-          },
-          {
-            "name": "commitment",
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          },
-          {
-            "name": "user_approved",
-            "type": "bool"
-          },
-          {
-            "name": "receipt_chain",
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
           }
         ]
       }
@@ -2074,7 +1893,7 @@
             "type": "pubkey"
           },
           {
-            "name": "signing_key",
+            "name": "quote_key",
             "docs": [
               "Ed25519 key the clinic signs quotes with."
             ],
@@ -2083,8 +1902,12 @@
           {
             "name": "payout",
             "docs": [
-              "Wallet that receives payouts (its USDC ATA is the only possible destination)."
+              "Payout wallet (e.g. a Pollar-managed wallet) and its token account: the only possible destination."
             ],
+            "type": "pubkey"
+          },
+          {
+            "name": "payee_ata",
             "type": "pubkey"
           },
           {
@@ -2111,7 +1934,7 @@
           {
             "name": "verification_ref",
             "docs": [
-              "Hash of the off-chain verification record (licence lookup etc). Simulated in the hackathon build."
+              "Hash of the off-chain verification record. Simulated in the hackathon build."
             ],
             "type": {
               "array": [
@@ -2119,30 +1942,6 @@
                 32
               ]
             }
-          },
-          {
-            "name": "bump",
-            "type": "u8"
-          }
-        ]
-      }
-    },
-    {
-      "name": "ClinicTrust",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "enrollment",
-            "type": "pubkey"
-          },
-          {
-            "name": "clinic",
-            "type": "pubkey"
-          },
-          {
-            "name": "trusted",
-            "type": "bool"
           },
           {
             "name": "bump",
@@ -2183,12 +1982,16 @@
           {
             "name": "agent",
             "docs": [
-              "Care Navigator agent key. It can only call `pay_clinic`."
+              "Care Navigator agent key. Its only money instruction is `pay_clinic`."
             ],
             "type": "pubkey"
           },
           {
             "name": "mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "fee_treasury",
             "type": "pubkey"
           },
           {
@@ -2198,34 +2001,6 @@
           {
             "name": "mint_bump",
             "type": "u8"
-          }
-        ]
-      }
-    },
-    {
-      "name": "ConsentUpdated",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "enrollment",
-            "type": "pubkey"
-          },
-          {
-            "name": "per_payment_cap",
-            "type": "u64"
-          },
-          {
-            "name": "period_cap",
-            "type": "u64"
-          },
-          {
-            "name": "auto_approve_max",
-            "type": "u64"
-          },
-          {
-            "name": "agent_enabled",
-            "type": "bool"
           }
         ]
       }
@@ -2256,14 +2031,14 @@
             "type": "pubkey"
           },
           {
-            "name": "beneficiary",
+            "name": "care_key",
             "docs": [
-              "Pseudonymous care wallet. No name, no health data."
+              "Device-held Ed25519 key. No SOL, not linked to any login wallet. Pseudonymous."
             ],
             "type": "pubkey"
           },
           {
-            "name": "enrolled_by",
+            "name": "intermediary",
             "type": "pubkey"
           },
           {
@@ -2275,28 +2050,15 @@
             "type": "i64"
           },
           {
-            "name": "accepted",
-            "docs": [
-              "Set when the beneficiary signs `accept_enrollment` (on-chain consent record)."
-            ],
-            "type": "bool"
+            "name": "status",
+            "type": "u8"
           },
           {
-            "name": "agent_enabled",
-            "docs": [
-              "The beneficiary's live switch for the agent. false = agent cannot pay at all."
-            ],
-            "type": "bool"
+            "name": "consent_bits",
+            "type": "u8"
           },
           {
-            "name": "revoked",
-            "docs": [
-              "Set by the sponsor or enroller. Terminal."
-            ],
-            "type": "bool"
-          },
-          {
-            "name": "per_payment_cap",
+            "name": "per_visit_cap",
             "type": "u64"
           },
           {
@@ -2304,19 +2066,24 @@
             "type": "u64"
           },
           {
-            "name": "auto_approve_max",
-            "docs": [
-              "Payments at or below this amount to an already-trusted clinic may run without her signature."
-            ],
+            "name": "auto_pay_threshold",
             "type": "u64"
+          },
+          {
+            "name": "max_visits_per_period",
+            "type": "u16"
           },
           {
             "name": "period_start",
             "type": "i64"
           },
           {
-            "name": "period_spent",
+            "name": "spent_in_period",
             "type": "u64"
+          },
+          {
+            "name": "visits_in_period",
+            "type": "u16"
           },
           {
             "name": "total_spent",
@@ -2325,6 +2092,17 @@
           {
             "name": "payments",
             "type": "u32"
+          },
+          {
+            "name": "next_nonce",
+            "docs": [
+              "Replay guard: a quote must carry exactly this nonce. No per-quote rent."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "policy_nonce",
+            "type": "u64"
           },
           {
             "name": "bump",
@@ -2345,6 +2123,195 @@
           {
             "name": "enrollment",
             "type": "pubkey"
+          },
+          {
+            "name": "by_beneficiary",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PayArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "nonce",
+            "type": "u64"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "service",
+            "type": "u8"
+          },
+          {
+            "name": "slot_start",
+            "type": "i64"
+          },
+          {
+            "name": "quote_expires_at",
+            "type": "i64"
+          },
+          {
+            "name": "share_scope_hash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "approval_valid_until",
+            "type": "i64"
+          },
+          {
+            "name": "decision_digest",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "receipt_commitment",
+            "docs": [
+              "sha256(salt || care_key || nonce): only she (holding the salt) can open it."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "PaymentReceipt",
+      "docs": [
+        "One per payment. Carries no free text and no health data."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "sponsor",
+            "type": "pubkey"
+          },
+          {
+            "name": "enrollment",
+            "type": "pubkey"
+          },
+          {
+            "name": "clinic",
+            "type": "pubkey"
+          },
+          {
+            "name": "nonce",
+            "type": "u64"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "fee",
+            "type": "u64"
+          },
+          {
+            "name": "service",
+            "type": "u8"
+          },
+          {
+            "name": "slot_start",
+            "type": "i64"
+          },
+          {
+            "name": "share_scope_hash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "decision_digest",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "user_approved",
+            "type": "bool"
+          },
+          {
+            "name": "leaf",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "leaf_index",
+            "type": "u32"
+          },
+          {
+            "name": "receipts_root",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "PolicySet",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "enrollment",
+            "type": "pubkey"
+          },
+          {
+            "name": "policy_nonce",
+            "type": "u64"
+          },
+          {
+            "name": "per_visit_cap",
+            "type": "u64"
+          },
+          {
+            "name": "period_cap",
+            "type": "u64"
+          },
+          {
+            "name": "auto_pay_threshold",
+            "type": "u64"
+          },
+          {
+            "name": "max_visits_per_period",
+            "type": "u16"
+          },
+          {
+            "name": "consent_bits",
+            "type": "u8"
           }
         ]
       }
@@ -2370,63 +2337,6 @@
       }
     },
     {
-      "name": "Receipt",
-      "docs": [
-        "One per used quote: the replay guard and the receipt in one account."
-      ],
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "sponsor",
-            "type": "pubkey"
-          },
-          {
-            "name": "clinic",
-            "type": "pubkey"
-          },
-          {
-            "name": "quote_id",
-            "type": {
-              "array": [
-                "u8",
-                16
-              ]
-            }
-          },
-          {
-            "name": "amount",
-            "type": "u64"
-          },
-          {
-            "name": "service",
-            "type": "u8"
-          },
-          {
-            "name": "paid_at",
-            "type": "i64"
-          },
-          {
-            "name": "commitment",
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          },
-          {
-            "name": "user_approved",
-            "type": "bool"
-          },
-          {
-            "name": "bump",
-            "type": "u8"
-          }
-        ]
-      }
-    },
-    {
       "name": "Sponsor",
       "type": {
         "kind": "struct",
@@ -2436,9 +2346,9 @@
             "type": "pubkey"
           },
           {
-            "name": "enroller",
+            "name": "intermediary",
             "docs": [
-              "Intermediary (e.g. campus health office) allowed to enrol pseudonymous care wallets."
+              "Intermediary (campus health office, NGO field team) that enrols pseudonymous Care Keys."
             ],
             "type": "pubkey"
           },
@@ -2456,7 +2366,7 @@
             "type": "u8"
           },
           {
-            "name": "max_per_payment",
+            "name": "max_per_visit",
             "type": "u64"
           },
           {
@@ -2464,8 +2374,20 @@
             "type": "u64"
           },
           {
+            "name": "max_visits_per_period",
+            "type": "u16"
+          },
+          {
             "name": "period_secs",
             "type": "i64"
+          },
+          {
+            "name": "fee_bps",
+            "type": "u16"
+          },
+          {
+            "name": "funding_mode",
+            "type": "u8"
           },
           {
             "name": "paused",
@@ -2477,6 +2399,10 @@
           },
           {
             "name": "total_paid",
+            "type": "u64"
+          },
+          {
+            "name": "total_fees",
             "type": "u64"
           },
           {
@@ -2514,10 +2440,28 @@
             }
           },
           {
-            "name": "receipt_chain",
+            "name": "leaf_count",
             "docs": [
-              "Hash chain over salted receipt commitments: chain = sha256(chain || commitment || amount || service)."
+              "Incremental Merkle tree of salted receipt leaves (depth 16)."
             ],
+            "type": "u32"
+          },
+          {
+            "name": "frontier",
+            "type": {
+              "array": [
+                {
+                  "array": [
+                    "u8",
+                    32
+                  ]
+                },
+                16
+              ]
+            }
+          },
+          {
+            "name": "receipts_root",
             "type": {
               "array": [
                 "u8",
@@ -2532,6 +2476,42 @@
           {
             "name": "vault_bump",
             "type": "u8"
+          },
+          {
+            "name": "pool_bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SponsorPolicy",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "allowed_services",
+            "type": "u8"
+          },
+          {
+            "name": "max_per_visit",
+            "type": "u64"
+          },
+          {
+            "name": "max_per_period",
+            "type": "u64"
+          },
+          {
+            "name": "max_visits_per_period",
+            "type": "u16"
+          },
+          {
+            "name": "period_secs",
+            "type": "i64"
+          },
+          {
+            "name": "fee_bps",
+            "type": "u16"
           }
         ]
       }
