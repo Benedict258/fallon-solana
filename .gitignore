@@ -1,0 +1,14 @@
+node_modules/
+target/
+!target/idl/
+!target/types/
+.anchor/
+test-ledger/
+.env
+.env.*
+!.env.example
+keys/*.json
+.vercel/
+app/dist/
+*.log
+.DS_Store
