@@ -5,7 +5,8 @@ import { createHmac } from "crypto";
 import {
   toUnits, fromUnits, type CarePolicyInput, type AgentPolicyInput, CONSENT_AGENT, CONSENT_SHARE, ata,
 } from "../sdk";
-import { chain, explorer } from "./env";
+import { chain, explorer, poolCtx } from "./env";
+import { getStore } from "./store";
 
 export async function sendIxs(ixs: TransactionInstruction[], signers: Keypair[]) {
   const { conn, env } = chain();
@@ -32,19 +33,24 @@ export function checkInvite(code: string) {
 }
 
 /** Intermediary vouches for the presented Care Key; the agent relays and pays rent (she needs no SOL). */
-export async function redeemInvite(code: string, careKey: string) {
-  const { inviteProblem, markInviteRedeemed } = await import("./console");
+export async function redeemInvite(code: string, careKey: string): Promise<{ enrollment: string; pool: string; already?: boolean; signature?: string; explorer?: string }> {
+  const { inviteProblem, markInviteRedeemed, normaliseInvite } = await import("./console");
   const problem = await inviteProblem(code, checkInvite);
   if (problem) throw Object.assign(new Error(problem), { status: 400 });
+  // A code issued by a sponsor's own pool enrols into THAT pool (the code decides, not the caller).
+  // Codes without a pool (demo/partner codes) always enrol into the shared demo pool, whatever pool header was sent.
+  const rec = await getStore().getDoc<{ sponsor?: string }>("invite", normaliseInvite(code));
+  const target = rec?.sponsor ? new PublicKey(rec.sponsor) : chain().demoSponsor;
+  if (!chain().sponsor.equals(target)) return poolCtx.run({ sponsor: target }, () => redeemInvite(code, careKey));
   const { env, client, sponsor } = chain();
   const ck = new PublicKey(careKey);
   const enrollment = client.enrollmentOf(sponsor, ck);
   const existing = await client.fetchEnrollment(enrollment);
-  if (existing) return { enrollment: enrollment.toBase58(), already: true };
+  if (existing) return { enrollment: enrollment.toBase58(), already: true, pool: sponsor.toBase58() };
   const ix = await client.enroll(env.agent.publicKey, env.intermediary.publicKey, sponsor, ck, Math.floor(Date.now() / 1000) + 180 * 86400);
   const sig = await sendIxs([ix], [env.intermediary]);
   await markInviteRedeemed(code);
-  return { enrollment: enrollment.toBase58(), signature: sig, explorer: explorer(sig) };
+  return { enrollment: enrollment.toBase58(), signature: sig, explorer: explorer(sig), pool: sponsor.toBase58() };
 }
 
 /**

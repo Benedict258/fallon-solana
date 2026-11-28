@@ -49,6 +49,15 @@ export const RULES: Record<string, Rule> = {
   // Pollar sponsor path: devnet faucet into a Pollar wallet, and settling a Pollar-signed gift into the pool.
   "POST /api/pollar/faucet": { cls: "pollar_faucet", perIpPerHour: 6, dailyCapEnv: "FALLON_DAILY_POLLAR_FAUCET_CAP", dailyCapDefault: 60, spends: true },
   "POST /api/pollar/settle": { cls: "pollar_settle", perIpPerHour: 20, spends: true },
+  // Sponsor-owned pools: devnet faucet (test-USDC + a small SOL drip) and wallet-signed relays.
+  "POST /api/wallet/faucet": { cls: "wallet_faucet", perIpPerHour: 8, dailyCapEnv: "FALLON_DAILY_WALLET_FAUCET_CAP", dailyCapDefault: 80, spends: true },
+  "POST /api/pools/build-create": { cls: "pool_build", perIpPerHour: 20 },
+  "POST /api/pools/build-fund": { cls: "pool_build", perIpPerHour: 60 },
+  "POST /api/pools/build-pause": { cls: "pool_build", perIpPerHour: 30 },
+  "POST /api/pools/submit-create": { cls: "pool_submit", perIpPerHour: 10 },
+  "POST /api/pools/submit": { cls: "pool_submit", perIpPerHour: 60 },
+  "POST /api/pools/invites": { cls: "pool_invites", perIpPerHour: 30 },
+  "POST /api/pools/invites/new": { cls: "pool_invites", perIpPerHour: 10 },
   "POST /api/demo/treasury/sign-topup": { cls: "admin", perIpPerHour: 10, spends: true, admin: true },
   "POST /api/demo/heal": { cls: "admin", perIpPerHour: 10, spends: true, admin: true },
 };

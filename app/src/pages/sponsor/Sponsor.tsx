@@ -6,7 +6,9 @@ import { toast } from "sonner";
 import { ShieldCheck, Pause, Play, Plus, Download, ExternalLink, Radio, KeyRound, Lock, AlertTriangle } from "lucide-react";
 import { Wordmark } from "@/components/fallon/shared";
 import { Btn, DemoBadge, ErrorNote, Sheet, Spinner, errMsg } from "@/components/app/kit";
-import { get, post, presenterKey } from "@/lib/api";
+import { get, post, presenterKey, pools } from "@/lib/api";
+import { Wallets, ConnectButton, useSigner } from "./wallet";
+import MyPool, { PAUSE_LINE } from "./MyPool";
 import { usd, kGate, when, short, clinicName, isSimulated } from "@/lib/format";
 import { subscribeNotifications, realtimeConfigured, type LiveNotification, type LiveStatus } from "@/lib/realtime";
 
@@ -77,11 +79,30 @@ function Shell({ children }: { children: ReactNode }) {
       <header className="app-top sp-head">
         <Wordmark />
         <nav className="sp-nav row" aria-label="Sponsor" style={{ gap: 2 }}>
-          <NavLink end to="/sponsor">Overview</NavLink><NavLink to="/sponsor/receipts">Receipts</NavLink><NavLink to="/sponsor/clinics">Clinics</NavLink><NavLink to="/sponsor/impact">Impact</NavLink><NavLink to="/sponsor/pollar">Pollar</NavLink>
+          <NavLink end to="/sponsor">Overview</NavLink><NavLink to="/sponsor/receipts">Receipts</NavLink><NavLink to="/sponsor/clinics">Clinics</NavLink><NavLink to="/sponsor/impact">Impact</NavLink><NavLink to="/sponsor/pool">My pool</NavLink><NavLink to="/sponsor/pollar">Pollar</NavLink>
         </nav>
-        <div className="row"><DemoBadge>Devnet · Demo</DemoBadge><PresenterKeyButton /></div>
+        <div className="row"><DemoBadge>Devnet</DemoBadge><ConnectButton />{!pools.sponsor.get() && <PresenterKeyButton />}</div>
       </header>
+      <PoolBar />
       <main className="app-wide">{children}</main>
+    </div>
+  );
+}
+
+/** Which pool the console shows: the shared demo pool, or a pool you opened with your wallet. */
+function PoolBar() {
+  const [list, setList] = useState<any>(null);
+  const cur = pools.sponsor.get();
+  useEffect(() => { get("/api/pools", { pool: null }).then(setList).catch(() => undefined); }, []);
+  const choose = (v: string) => { pools.sponsor.set(v === "demo" ? null : v); location.reload(); };
+  if (!list) return null;
+  return (
+    <div className="app-wide row small" style={{ gap: 8, paddingTop: 8, paddingBottom: 0, flexWrap: "wrap" }}>
+      <span className="muted">Viewing pool:</span>
+      <select aria-label="Pool" data-testid="pool-select" value={cur ?? "demo"} onChange={(e) => choose(e.target.value)} style={{ padding: "4px 8px", borderRadius: 8, border: "1px solid var(--line, #ddd)", background: "transparent" }}>
+        <option value="demo">Shared demo pool (Meridia)</option>
+        {list.pools.map((p: any) => <option key={p.pool} value={p.pool}>{p.name}{p.focus ? ` · ${p.focus.slice(0, 40)}` : ""}</option>)}
+      </select>
     </div>
   );
 }
@@ -101,22 +122,36 @@ function Dashboard() {
     setBusy("top"); setAerr(null);
     try { await post("/api/demo/topup", { amountUsd: amt }); toast.success(`Pool topped up by ${usd(amt, 0)}`); setTop(false); load(); } catch (e) { setAerr(errMsg(e)); } finally { setBusy(null); }
   };
+  const w = useSigner();
+  const own = !!pools.sponsor.get();
+  const [custom, setCustom] = useState("250");
+  const walletTopUp = async () => {
+    const a = Number(custom);
+    setBusy("wtop"); setAerr(null);
+    try { const r = await w.run("/api/pools/build-fund", { funder: w.address, amountUsd: a }); toast.success(`Pool topped up by ${usd(a)} from your wallet`, { description: r.signatures?.[0]?.slice(0, 16) + "…" }); setTop(false); load(); } catch (e) { setAerr(errMsg(e)); } finally { setBusy(null); }
+  };
+  // Pause is shown only to the pool owner: your connected wallet for your own pool, the presenter key for the demo pool.
+  const isOwner = own ? !!(w.address && sp?.authority === w.address) : !!presenterKey.get();
   const pause = async () => {
-    if (!presenterKey.get()) { toast("Pausing needs the presenter key (top right)."); return; }
     setBusy("pause");
-    try { await post("/api/sponsor/pause", { paused: !sp.paused }, { admin: true }); toast.success(sp.paused ? "Pool resumed" : "Pool paused. No new payments until you resume."); load(); } catch (e) { toast.error(errMsg(e)); } finally { setBusy(null); }
+    try {
+      if (own) await w.run("/api/pools/build-pause", { authority: w.address, paused: !sp.paused });
+      else await post("/api/sponsor/pause", { paused: !sp.paused }, { admin: true });
+      toast.success(sp.paused ? "Pool resumed" : "Pool paused. No new payments until you resume."); load();
+    } catch (e) { toast.error(errMsg(e)); } finally { setBusy(null); }
   };
   if (!sp) return <Shell>{err ? <ErrorNote error={err} /> : <div className="row muted"><Spinner /> Loading pool…</div>}</Shell>;
   const c = sp.custody ?? {};
   return (
     <Shell>
       <div className="between" style={{ flexWrap: "wrap", marginBottom: 18 }}>
-        <div><p className="eyebrow">Sponsor · {sp.name}</p><h1 className="screen-title">Meridia Women's Health Benefit</h1><p className="screen-sub">Program-owned pool on Solana devnet, paid in USDC test tokens. Money facts only: no names, no reasons for visits.</p></div>
+        <div><p className="eyebrow">Sponsor · {sp.name}</p><h1 className="screen-title">{own ? sp.name : "Meridia Women's Health Benefit"}</h1><p className="screen-sub">Program-owned pool on Solana devnet, paid in USDC test tokens. Money facts only: no names, no reasons for visits.</p></div>
         <div className="row">
           <Btn onClick={() => setTop(true)}><Plus size={16} /> Top up</Btn>
-          <Btn kind="outline" busy={busy === "pause"} onClick={pause}>{sp.paused ? <><Play size={16} /> Resume</> : <><Pause size={16} /> Pause</>}</Btn>
+          {isOwner && <span title={PAUSE_LINE}><Btn kind="outline" busy={busy === "pause"} onClick={pause}>{sp.paused ? <><Play size={16} /> Resume</> : <><Pause size={16} /> Pause</>}</Btn></span>}
         </div>
       </div>
+      {isOwner && <p className="tiny muted" style={{ marginTop: -10, marginBottom: 14, textAlign: "right" }}>Pause: {PAUSE_LINE}</p>}
       {sp.paused && <div className="card row" style={{ marginBottom: 14, background: "var(--warning-tint)", borderColor: "var(--warning)" }}><AlertTriangle size={18} /> Paused. No new payments will be made until you resume.</div>}
       <div className="grid-4">
         <Stat l="Available for care" v={usd(c.availableUsd ?? sp.totals?.budgetAvailableUsd, 0)} />
@@ -147,10 +182,21 @@ function Dashboard() {
       </div>
       <Sheet open={top} onClose={() => !busy && setTop(false)} title="Top up the pool">
         <p className="small muted">Adds devnet test-USDC to the program-owned vault. Once in, funds can only pay clinics for care.</p>
-        <div className="row" style={{ margin: "14px 0", gap: 8 }}>{[10, 25, 50, 100].map((a) => <button key={a} className="chip" aria-pressed={amt === a} onClick={() => setAmt(a)}>{usd(a, 0)}</button>)}</div>
+        <h3 style={{ marginTop: 14 }}>From your wallet, any amount</h3>
+        {w.address ? (
+          <div className="row" style={{ margin: "10px 0", gap: 8 }}>
+            <input aria-label="Top-up amount" className="code-input" style={{ width: 140, fontSize: 16, letterSpacing: 0 }} inputMode="decimal" value={custom} onChange={(e) => setCustom(e.target.value.replace(/[^0-9.]/g, ""))} />
+            <Btn busy={busy === "wtop"} disabled={!(Number(custom) > 0)} onClick={walletTopUp}>Top up {Number(custom) > 0 ? usd(Number(custom)) : ""}</Btn>
+          </div>
+        ) : <div className="row" style={{ margin: "10px 0" }}><ConnectButton /><span className="tiny muted">Need test-USDC? <Link to="/sponsor/pool">Get test funds</Link></span></div>}
         <ErrorNote error={aerr} />
-        <div className="row"><Btn busy={busy === "top"} onClick={topUp}>Top up {usd(amt, 0)}</Btn><DemoBadge>Devnet demo top-up</DemoBadge></div>
-        <p className="small muted" style={{ marginTop: 14 }}>Or give from your own wallet: <Link to="/sponsor/pollar">sign in with Pollar (email or Google) and give</Link>.</p>
+        {!own && (<>
+          <h3 style={{ marginTop: 14 }}>Shared demo top-up</h3>
+          <p className="tiny muted">Server-funded so judges can try it without a wallet; capped at {usd(100, 0)} per click.</p>
+          <div className="row" style={{ margin: "10px 0", gap: 8 }}>{[10, 25, 50, 100].map((a) => <button key={a} className="chip" aria-pressed={amt === a} onClick={() => setAmt(a)}>{usd(a, 0)}</button>)}</div>
+          <div className="row"><Btn kind="outline" busy={busy === "top"} onClick={topUp}>Demo top-up {usd(amt, 0)}</Btn><DemoBadge>Devnet demo</DemoBadge></div>
+        </>)}
+        <p className="small muted" style={{ marginTop: 14 }}>No Solana wallet? <Link to="/sponsor/pollar">Sign in with Pollar (email or Google) and give</Link>.</p>
       </Sheet>
     </Shell>
   );
@@ -266,5 +312,5 @@ function Impact() {
 
 const PollarGive = lazy(() => import("./PollarGive"));
 export default function Sponsor() {
-  return <Routes><Route index element={<Dashboard />} /><Route path="receipts" element={<Receipts />} /><Route path="clinics" element={<Clinics />} /><Route path="impact" element={<Impact />} /><Route path="pollar" element={<Shell><Suspense fallback={<Spinner />}><PollarGive /></Suspense></Shell>} /></Routes>;
+  return <Wallets><Routes><Route index element={<Dashboard />} /><Route path="pool" element={<Shell><MyPool /></Shell>} /><Route path="receipts" element={<Receipts />} /><Route path="clinics" element={<Clinics />} /><Route path="impact" element={<Impact />} /><Route path="pollar" element={<Shell><Suspense fallback={<Spinner />}><PollarGive /></Suspense></Shell>} /></Routes></Wallets>;
 }

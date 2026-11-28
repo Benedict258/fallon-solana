@@ -14,11 +14,11 @@ const PAUSE_REASON = ["manual", "price spike", "duplicate charge", "low patient 
 const hex = (b: any) => Buffer.from(b).toString("hex");
 const n = (x: any) => (typeof x === "bigint" ? x.toString() : x?.toString?.() ?? String(x));
 
-let lastSync = 0;
+const lastSync = new Map<string, number>();
 export async function syncSponsor(o: { force?: boolean } = {}) {
-  if (!o.force && Date.now() - lastSync < 4000) return { synced: false };
-  lastSync = Date.now();
   const { client, sponsor } = chain();
+  if (!o.force && Date.now() - (lastSync.get(sponsor.toBase58()) ?? 0) < 4000) return { synced: false };
+  lastSync.set(sponsor.toBase58(), Date.now());
   const store = getStore();
   const s = await client.fetchSponsor(sponsor);
   if (!s) return { synced: false };

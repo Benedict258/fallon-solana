@@ -22,6 +22,7 @@ const kGate = (n: number) => (n >= K_MIN ? n : `<${K_MIN}`);
 export interface Invite {
   code: string; prefix: string; label?: string; status: "issued" | "redeemed" | "revoked";
   createdAt: number; redeemedAt?: number; revokedAt?: number; reusable?: boolean;
+  /** Pool (sponsor PDA) the code enrols into; absent = the shared demo pool. */ sponsor?: string; uses?: number;
 }
 const ALPHA = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O/1/I
 const secret = () => process.env.FALLON_INVITE_SECRET ?? "fallon-demo-invites";
@@ -55,30 +56,31 @@ export async function markInviteRedeemed(raw: string) {
   if (!HUMAN_INVITE.test(code) || demoInvites().includes(code)) return;
   const s = getStore();
   const rec = (await s.getDoc<Invite>("invite", code)) ?? { code, prefix: code.slice(0, 3), status: "issued" as const, createdAt: now() };
+  if (rec.reusable) { await s.putDoc("invite", code, { ...rec, uses: (rec.uses ?? 0) + 1, redeemedAt: now() }); return; }
   await s.putDoc("invite", code, { ...rec, status: "redeemed", redeemedAt: now() });
 }
-export async function createInvites(b: { count?: number; prefix?: string; label?: string }) {
+export async function createInvites(b: { count?: number; prefix?: string; label?: string; sponsor?: string; reusable?: boolean }) {
   const count = Math.max(1, Math.min(200, Number(b.count ?? 1)));
   const prefix = (String(b.prefix ?? "RVB").toUpperCase().replace(/[^A-Z]/g, "") + "XXX").slice(0, 3);
   const out: Invite[] = [];
   for (let i = 0; i < count; i++) {
     const body = pick(4);
     const code = `${prefix}-${body}-${check2(prefix, body)}`;
-    const inv: Invite = { code, prefix, label: b.label ? String(b.label).slice(0, 60) : undefined, status: "issued", createdAt: now() };
+    const inv: Invite = { code, prefix, label: b.label ? String(b.label).slice(0, 60) : undefined, status: "issued", createdAt: now(), ...(b.sponsor ? { sponsor: b.sponsor } : {}), ...(b.reusable ? { reusable: true, uses: 0 } : {}) };
     await getStore().putDoc("invite", code, inv);
     out.push(inv);
   }
   return { invites: out, note: "Codes carry a 2-digit HMAC check. They hold no identity; hand them out in person." };
 }
 export async function listInvites() {
-  const all = (await getStore().listDocs<Invite>("invite")).sort((a, b) => b.createdAt - a.createdAt);
+  const all = (await getStore().listDocs<Invite>("invite")).filter((x) => !x.sponsor).sort((a, b) => b.createdAt - a.createdAt); // demo-pool codes only
   const count = (s: Invite["status"]) => all.filter((x) => x.status === s).length;
   return { invites: all, counts: { issued: count("issued"), redeemed: count("redeemed"), revoked: count("revoked") }, demoCodes: demoInvites() };
 }
 export async function revokeInvite(raw: string) {
   const code = normaliseInvite(raw);
   const rec = await getStore().getDoc<Invite>("invite", code);
-  if (!rec) throw bad("unknown invite", 404);
+  if (!rec || rec.sponsor) throw bad("unknown invite", 404);
   if (rec.status === "redeemed") throw bad("already redeemed; revoke the enrolment instead (her Care Key) or pause the pool", 409);
   await getStore().putDoc("invite", code, { ...rec, status: "revoked", revokedAt: now() });
   return { code, status: "revoked" };

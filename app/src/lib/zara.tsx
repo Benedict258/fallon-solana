@@ -11,11 +11,11 @@ import { PublicKey, Transaction } from "@solana/web3.js";
 import { signApproval, receiptCommitment, randomSalt, type SignedQuote, type ShareScope } from "../../../sdk/quote";
 import { encryptForClinic } from "../../../sdk/share";
 import { summarize, type PeriodEntry, type SymptomEntry } from "../../../sdk/rules";
-import { get, post } from "./api";
+import { get, post, pools } from "./api";
 
 export interface Limits { perVisit: number; autoPay: number; visits: number }
 export interface PaidVisit { signature: string; clinic: string; clinicName: string; priceUsd: number; slotStart: number; paidAt: number; nonce: string; shareFields: string[]; shareUntil: number; autoPaid: boolean; rating?: number }
-export interface ZState { careKey?: number[]; enrollment?: string; programme?: string; limits?: Limits; limitsSaved?: boolean; periods: PeriodEntry[]; symptoms?: SymptomEntry[]; visits: PaidVisit[]; run?: any; firstName: string }
+export interface ZState { careKey?: number[]; enrollment?: string; programme?: string; limits?: Limits; limitsSaved?: boolean; periods: PeriodEntry[]; symptoms?: SymptomEntry[]; visits: PaidVisit[]; run?: any; lastRun?: any; firstName: string }
 
 const iso = (daysAgo: number) => new Date(Date.now() - daysAgo * 864e5).toISOString().slice(0, 10);
 /** Sample log: period started today; cycles of 41, 44 and 39 days (brief W-04/W-05). */
@@ -35,6 +35,9 @@ interface Ctx {
   decline(run: any): Promise<void>;
   rate(v: PaidVisit, rating: number, tags: string[]): Promise<any>;
 }
+/** What the demo's "finding care" panel needs from an agent run (no health data in it). */
+const slim = (r: any) => r && ({ runId: r.runId, steps: r.steps, decision: r.decision, shopping: r.shopping, chosenId: r.chosen?.clinic?.directoryId, paid: r.paid?.signature ?? null,
+  candidates: (r.candidates ?? []).map((c: any) => ({ id: c.clinic.directoryId, name: c.clinic.name, city: c.clinic.city, source: c.clinic.source, listPrices: c.clinic.listPrices, priceUsd: c.priceUsd, distanceKm: c.distanceKm, waitHours: c.waitHours, priceCheck: c.priceCheck, score: c.score, reputation: c.reputation, probation: c.probation, service: c.quote?.service })) });
 const C = createContext<Ctx | null>(null);
 export const useZara = () => { const c = useContext(C); if (!c) throw new Error("ZaraProvider missing"); return c; };
 
@@ -59,12 +62,20 @@ export function ZaraProvider({ ns = "app", children }: { ns?: string; children: 
 
   const ctx: Ctx = {
     s, ns, careKeyPub, summary, set,
-    reset() { localStorage.removeItem(KEY); setS(fresh()); },
+    reset() { localStorage.removeItem(KEY); if (ns === "app") pools.member.set(null); setS(fresh()); },
     async join(code) {
       const secret = sk();
       const pub = new PublicKey(secret.slice(32)).toBase58();
-      const r = await post("/api/enroll/redeem", { code: code.trim(), careKey: pub });
-      set({ careKey: Array.from(secret), enrollment: r.enrollment, programme: "Meridia Women's Health Benefit" });
+      const r = await post("/api/enroll/redeem", { code: code.trim(), careKey: pub }, { pool: null });
+      // The code decides the pool. Remember it so every later call (limits, find care, pay) targets that pool.
+      let programme = "Meridia Women's Health Benefit";
+      if (ns === "app" && r.pool) {
+        const cfg = await get("/api/pools").catch(() => null);
+        const own = cfg && r.pool !== cfg.demoPool;
+        pools.member.set(own ? r.pool : null);
+        if (own) programme = cfg.pools.find((p: any) => p.pool === r.pool)?.name ?? "Your sponsor's care pool";
+      }
+      set({ careKey: Array.from(secret), enrollment: r.enrollment, programme });
       return r;
     },
     enrollmentInfo: () => get(`/api/enrollment/${s.enrollment}`),
@@ -85,8 +96,8 @@ export function ZaraProvider({ ns = "app", children }: { ns?: string; children: 
         const c = run.chosen;
         const v: PaidVisit = { signature: run.paid.signature, clinic: c.quote.clinic, clinicName: c.clinic.name, priceUsd: Number(c.priceUsd), slotStart: c.slotStart, paidAt: Math.floor(Date.now() / 1000), nonce: String(c.quote.nonce), shareFields: [], shareUntil: 0, autoPaid: true };
         if (run.paid.receiptSalt && careKeyPub) localStorage.setItem(`fallon.receipt.${c.quote.nonce}.${careKeyPub}`, JSON.stringify({ salt: run.paid.receiptSalt }));
-        set({ run: undefined, visits: [v, ...s.visits] });
-      } else set({ run });
+        set({ run: undefined, lastRun: slim(run), visits: [v, ...s.visits] });
+      } else set({ run, lastRun: slim(run) });
       return run;
     },
     async approve(run, shareFields) {

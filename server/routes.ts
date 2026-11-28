@@ -5,13 +5,13 @@
 import * as C from "./console";
 import * as Care from "./care";
 import { maternalFlags } from "../sdk";
-import { guard, guardStatus } from "./guard";
+import { guard, guardStatus, RULES } from "./guard";
 import { sweepExpiredReservations } from "./agent/sweeper";
 import { publicReceipt, serviceAggregates } from "./indexer";
 import { PublicKey } from "@solana/web3.js";
 import nacl from "tweetnacl";
 import { fromUnits, toUnits, shareScopeHash, decryptAsClinic, receiptLeaf, proofOf, verifyProof, type SignedQuote, type SignedApproval, type ShareScope } from "../sdk";
-import { chain, explorer } from "./env";
+import { chain, explorer, poolCtx } from "./env";
 import { directoryWithChain, clinicBoxKey, quoteProvider } from "./clinics";
 import { firecrawlExtract } from "./clinics/firecrawl";
 import { runNavigator, payWithApproval, readPolicy, releaseReservation } from "./agent/navigator";
@@ -23,6 +23,7 @@ import { runAudit } from "./agent/audit";
 import { opsStatus, payForTool } from "./agent/opsbudget";
 import * as ops from "./ops";
 import * as pollar from "./pollar";
+import * as pools from "./pools";
 
 export interface Req { method: string; path: string; query: Record<string, string>; body: any; headers?: Record<string, string | undefined> }
 export interface Res { status: number; json: unknown }
@@ -212,6 +213,18 @@ on("GET", "/api/pollar", async () => pollar.pollarInfo());
 on("GET", "/api/pollar/wallet/:addr", async (_r, p) => pollar.walletStatus(p.addr));
 on("POST", "/api/pollar/faucet", async (r) => pollar.faucet(r.body?.wallet));
 on("POST", "/api/pollar/settle", async (r) => pollar.settle(r.body?.signature));
+// Sponsor-owned pools: the wallet signs, the server builds and relays (see server/pools.ts).
+on("GET", "/api/pools", async () => pools.listPools());
+on("GET", "/api/pools/of/:owner", async (_r, p) => pools.poolOf(p.owner));
+on("GET", "/api/wallet/:addr", async (_r, p) => pools.walletBalances(p.addr));
+on("POST", "/api/wallet/faucet", async (r) => pools.walletFaucet(r.body ?? {}));
+on("POST", "/api/pools/build-create", async (r) => pools.buildCreatePool(r.body ?? {}));
+on("POST", "/api/pools/submit-create", async (r) => pools.submitCreatePool(r.body ?? {}));
+on("POST", "/api/pools/build-fund", async (r) => pools.buildFund(r.body ?? {}));
+on("POST", "/api/pools/build-pause", async (r) => pools.buildPause(r.body ?? {}));
+on("POST", "/api/pools/submit", async (r) => pools.submitSigned(r.body?.transactions));
+on("POST", "/api/pools/invites", async (r) => pools.ownerInvites(r.body ?? {}, false));
+on("POST", "/api/pools/invites/new", async (r) => pools.ownerInvites(r.body ?? {}, true));
 on("POST", "/api/demo/topup", async (r) => {
   const usd = Number(r.body?.amountUsd ?? 25);
   if (!(usd >= 1 && usd <= 100)) throw bad("amountUsd must be 1–100 for the public demo top-up");
@@ -260,7 +273,7 @@ on("POST", "/api/webhooks/helius", async (r) => {
 on("GET", "/api/guard", async () => guardStatus());
 on("GET", "/api/store", async () => storeStatus());
 on("GET", "/api/me", async (r) => C.me({ email: r.query.email, wallet: r.query.wallet }));
-on("POST", "/api/partner/invites", async (r) => C.createInvites(r.body ?? {}));
+on("POST", "/api/partner/invites", async (r) => C.createInvites({ count: r.body?.count, prefix: r.body?.prefix, label: r.body?.label })); // demo pool only; own-pool codes come from /api/pools (owner-signed)
 on("GET", "/api/partner/invites", async () => C.listInvites());
 on("POST", "/api/partner/invites/:code/revoke", async (_r, p) => C.revokeInvite(p.code));
 on("GET", "/api/partner/cohort", async () => C.cohortStats());
@@ -321,6 +334,12 @@ function redact(m: string) {
   let out = rpc ? m.split(rpc).join("<rpc>") : m;
   return out.replace(/([?&](api[-_]?key|token)=)[^&\s"']+/gi, "$1<hidden>");
 }
+/** Which care pool a request is about: header x-fallon-pool or ?pool= (a sponsor PDA). Absent = the demo pool. */
+function poolFrom(req: Req): PublicKey | null {
+  const raw = String(req.headers?.["x-fallon-pool"] ?? req.query?.pool ?? "").trim();
+  if (!raw) return null;
+  try { return new PublicKey(raw); } catch { throw bad("invalid pool address"); }
+}
 export async function handle(req: Req): Promise<Res> {
   for (const [m, pat, h] of routes) {
     if (m !== req.method) continue;
@@ -328,7 +347,10 @@ export async function handle(req: Req): Promise<Res> {
     if (!params) continue;
     try {
       await guard(m, pat, req.headers);
-      return { status: 200, json: await h(req, params) };
+      const pool = poolFrom(req);
+      if (pool && (RULES[`${m} ${pat}`]?.admin || pat === "/api/demo/topup") && !pool.equals(chain().demoSponsor)) throw bad("this action is only for the shared demo pool; your own pool is managed from your wallet", 403);
+      const json = pool ? await poolCtx.run({ sponsor: pool }, () => h(req, params)) : await h(req, params);
+      return { status: 200, json };
     } catch (e: any) {
       return { status: e?.status ?? 500, json: { error: redact(String(e?.message ?? e)), ...(e?.extra ?? {}), logs: e?.logs } };
     }

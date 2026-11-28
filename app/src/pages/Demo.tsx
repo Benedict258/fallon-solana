@@ -16,9 +16,9 @@ const STEPS = [
   { k: "join", label: "Join", cap: "She joins with an invite.", say: ["A Care Key is made on her phone. Only she holds it.", "The invite enrols her in the sponsor's pool."] },
   { k: "limits", label: "Limits", cap: "She sets her own limits.", say: ["Most per visit, what can be paid without asking, visits per quarter.", "Her Care Key signs them. The program enforces them on-chain."] },
   { k: "home", label: "Home", cap: "Her log stays on her phone.", say: ["Fixed rules read her cycle log on the device.", "Three long cycles in a row: a pattern is noticed."] },
-  { k: "pattern", label: "Pattern", cap: "A pattern, not a diagnosis.", say: ["Decided by rules, not AI.", "Nothing is shared unless she approves a visit."] },
-  { k: "options", label: "Care options", cap: "Care Navigator shops for her.", say: ["It asks clinics for signed quotes and ranks price, distance and wait.", "It explains why. She approves with her Care Key; the AI never moves money."] },
-  { k: "booked", label: "Paid", cap: "Booked and paid.", say: ["The program pays the clinic from the pool within her limits and the sponsor's.", "Her summary is sealed for that clinic only, and expires."] },
+  { k: "pattern", label: "Symptom", cap: "A symptom pattern, not a diagnosis.", say: ["Three long cycles in a row: fixed rules flag it for a check-up.", "Decided by rules, not AI. Nothing is shared unless she approves a visit."] },
+  { k: "options", label: "Find & compare", cap: "Finding care: search, compare, choose.", say: ["Care Navigator searches verified clinics near her, asks each for a signed price, and checks it against public price lists (extracted with Firecrawl).", "It compares price, distance, wait and ratings in the table on the right, then picks the best within her limits. She approves; the AI never moves money."] },
+  { k: "booked", label: "Choose & pay", cap: "Chosen, booked and paid.", say: ["The program pays the chosen clinic from the pool within her limits and the sponsor's.", "Her summary is sealed for that clinic only, and expires."] },
   { k: "rate", label: "Rate", cap: "She rates the visit.", say: ["Only paid visits can rate, once, signed by her Care Key.", "Stored without her name or key. Shown after 5 ratings."] },
   { k: "sponsor", label: "Sponsor sees it", cap: "The sponsor sees a receipt, not her.", say: ["A live notification and a receipt anyone can verify.", "Money facts only. No name, no reason for the visit."] },
 ] as const;
@@ -47,6 +47,45 @@ function SponsorPanel({ big }: { big: boolean }) {
         <div className="stat"><div className="l">Paid to clinics</div><div className="v" style={{ fontSize: 24 }}>{usd(sp.totals?.paidUsd)}</div></div>
       </div>}
       <LiveFeed items={items} status={status} limit={big ? 6 : 4} />
+    </div>
+  );
+}
+
+/** The "finding care" story beside the phone: symptom → clinic search → comparison → choice → payment. */
+function FindingCare() {
+  const z = useZara();
+  const r = z.s.run ? { ...z.s.lastRun } : z.s.lastRun;
+  const flag = z.summary.flags[0];
+  const v = z.s.visits[0];
+  const note = (tool: string) => r?.steps?.find((x: any) => x.tool === tool)?.note as string | undefined;
+  const steps: [string, string, boolean][] = [
+    ["Symptom", flag ? flag.label : "Pattern from her on-device log", !!flag],
+    ["Search", note("list_clinics") ?? "Verified, allowlisted clinics near her that offer the service", !!r],
+    ["Signed prices", note("request_quotes") ?? "Each clinic signs a price quote (Ed25519)", !!r],
+    ["Price guard", r ? `Checked against public price lists (${note("price_check") ?? "ok"})` : "Quotes checked against public price lists (Firecrawl)", !!r],
+    ["Choose", r?.chosenId ? `Best match: ${clinicName(r.candidates?.find((c: any) => c.id === r.chosenId)?.name ?? r.chosenId)}${r.shopping?.savingsVsMedianUsd > 0 ? ` (${usd(r.shopping.savingsVsMedianUsd)} below the median quote)` : ""}` : "Price 50% · distance 30% · wait 20%, within her limits", !!r?.chosenId],
+    ["Pay", v ? `Paid ${usd(v.priceUsd)} on devnet${v.autoPaid ? " automatically (under her auto-pay limit)" : " after her Care Key approval"}` : "The program pays the clinic from the pool", !!v],
+  ];
+  return (
+    <div className="card stack" style={{ gap: 10 }} data-testid="finding-care">
+      <div className="between"><h3>Finding care</h3><DemoBadge>Demo clinics are simulated</DemoBadge></div>
+      <ol className="stack" style={{ gap: 6 }}>{steps.map(([k, t, done], i) => <li key={k} className="row small" style={{ alignItems: "flex-start", opacity: done ? 1 : 0.55 }}><span className={`check-dot ${done ? "done" : ""}`}>{done ? <Check size={12} /> : i + 1}</span><span><strong style={{ fontWeight: 500 }}>{k}.</strong> {t}</span></li>)}</ol>
+      {r?.candidates?.length > 0 && (
+        <div style={{ overflowX: "auto" }}>
+          <table className="table" data-testid="compare-table"><thead><tr><th>Clinic</th><th>Signed price</th><th>Public list price</th><th>Distance</th><th>Wait</th><th>Rating</th><th>Score</th></tr></thead>
+            <tbody>{r.candidates.map((c: any) => { const lp = Object.values(c.listPrices ?? {}).find((x: any) => c.priceCheck?.median != null && Math.abs((x[0] + x[1]) / 2 - c.priceCheck.median) < 0.01) as [number, number] | undefined; return (
+              <tr key={c.id} style={c.id === r.chosenId ? { background: "var(--primary-tint, rgba(110,31,58,.08))" } : undefined}>
+                <td className="small">{c.id === r.chosenId && <strong>✓ </strong>}{clinicName(c.name)}<div className="tiny muted">{c.city}{c.probation ? " · new clinic" : ""}</div></td>
+                <td className="small">{usd(Number(c.priceUsd))}</td>
+                <td className="small">{lp ? `${usd(lp[0], 0)}–${usd(lp[1], 0)}` : "—"} <span className={`tiny ${c.priceCheck?.status === "high" ? "" : "muted"}`}>{c.priceCheck?.status === "ok" ? "in range" : c.priceCheck?.status === "high" ? "above range" : ""}</span></td>
+                <td className="small">{Number(c.distanceKm).toFixed(1)} km</td>
+                <td className="small">{c.waitHours != null ? `${c.waitHours} h` : "—"}</td>
+                <td className="small">{c.reputation?.avg != null ? `${c.reputation.avg} / 5` : "after 5"}</td>
+                <td className="small">{c.score != null ? Number(c.score).toFixed(2) : "—"}</td>
+              </tr>); })}</tbody></table>
+        </div>
+      )}
+      <p className="tiny muted">Public list prices are extracted from clinic web pages with Firecrawl (live example in the repo: a Nairobi imaging price list). The three demo clinics and their prices are simulated. Ratings appear after 5 paid visits.</p>
     </div>
   );
 }
@@ -93,6 +132,7 @@ function Inner() {
                 {step === 8 && <div className="row"><Btn kind="outline" onClick={restart}><RotateCcw size={14} /> Run it again</Btn><Link className="fallon-button fallon-link" to="/">Back to Fallon</Link></div>}
               </motion.div>
             </AnimatePresence>
+            {step >= 4 && step <= 6 && <FindingCare />}
             <SponsorPanel big={step === 8} />
           </div>
         </div>

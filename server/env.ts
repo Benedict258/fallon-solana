@@ -2,6 +2,10 @@
 import { Keypair, PublicKey, Connection } from "@solana/web3.js";
 import bs58 from "bs58";
 import { CarePoolClient } from "../sdk";
+import { AsyncLocalStorage } from "async_hooks";
+
+/** Per-request pool (sponsor PDA). Unset = the shared demo pool owned by the server-held demo sponsor key. */
+export const poolCtx = new AsyncLocalStorage<{ sponsor: PublicKey }>();
 
 export function parseKey(v: string | undefined, name: string): Keypair {
   if (!v) throw new Error(`missing env ${name}`);
@@ -58,12 +62,13 @@ export function chain() {
   conn ??= new Connection(env.rpc, "confirmed");
   const fresh = !client;
   client ??= new CarePoolClient(conn, env.programId);
-  const sponsor = client.sponsorOf(env.sponsorAuthority.publicKey);
+  const demoSponsor = client.sponsorOf(env.sponsorAuthority.publicKey);
+  const sponsor = poolCtx.getStore()?.sponsor ?? demoSponsor;
   if (fresh) {
-    client.clinicHints = Object.values(env.clinicKeys).map((kp) => client!.clinicOf(sponsor, kp.publicKey));
+    client.clinicHints = Object.values(env.clinicKeys).map((kp) => client!.clinicOf(demoSponsor, kp.publicKey));
     if (process.env.VERCEL) client.scanBudgetMs = 15_000;
   }
-  return { env, conn, client, sponsor };
+  return { env, conn, client, sponsor, demoSponsor, isDemoPool: sponsor.equals(demoSponsor) };
 }
 export const explorer = (sigOrAddr: string, kind: "tx" | "address" = "tx") =>
   `https://explorer.solana.com/${kind}/${sigOrAddr}?cluster=${serverEnv().cluster}`;
