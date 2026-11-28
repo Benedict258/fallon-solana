@@ -5,7 +5,7 @@
  * IDL can be found at `target/idl/care_pool.json`.
  */
 export type CarePool = {
-  "address": "91VUxPHsV4Z99ejN38CSRMknotje7mFZbWeP7y3Bici4",
+  "address": "542ySyM8ndK4V5HTdtSHEd5iogcUJx3CpgR8JS8hDL7Z",
   "metadata": {
     "name": "carePool",
     "version": "0.1.0",
@@ -569,6 +569,104 @@ export type CarePool = {
       ]
     },
     {
+      "name": "pauseClinic",
+      "docs": [
+        "Audit agent (or sponsor) stops payments to a clinic. Moves no money; only the sponsor can re-activate."
+      ],
+      "discriminator": [
+        223,
+        168,
+        92,
+        232,
+        205,
+        249,
+        67,
+        15
+      ],
+      "accounts": [
+        {
+          "name": "signer",
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "sponsor",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  112,
+                  111,
+                  110,
+                  115,
+                  111,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "sponsor.authority",
+                "account": "sponsor"
+              }
+            ]
+          }
+        },
+        {
+          "name": "clinic",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  108,
+                  105,
+                  110,
+                  105,
+                  99
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "sponsor"
+              },
+              {
+                "kind": "account",
+                "path": "clinic.quoteKey",
+                "account": "clinic"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "reason",
+          "type": "u8"
+        }
+      ]
+    },
+    {
       "name": "payClinic",
       "discriminator": [
         167,
@@ -639,16 +737,18 @@ export type CarePool = {
           }
         },
         {
-          "name": "pool",
+          "name": "vault",
+          "writable": true,
           "pda": {
             "seeds": [
               {
                 "kind": "const",
                 "value": [
-                  112,
-                  111,
-                  111,
-                  108
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
                 ]
               },
               {
@@ -659,12 +759,33 @@ export type CarePool = {
           }
         },
         {
-          "name": "vault",
-          "docs": [
-            "Vault mode only."
-          ],
+          "name": "agentPolicy",
           "writable": true,
-          "optional": true
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  103,
+                  101,
+                  110,
+                  116,
+                  95,
+                  112,
+                  111,
+                  108,
+                  105,
+                  99,
+                  121
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "sponsor"
+              }
+            ]
+          }
         },
         {
           "name": "enrollment",
@@ -1312,6 +1433,34 @@ export type CarePool = {
           }
         },
         {
+          "name": "agentPolicy",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  103,
+                  101,
+                  110,
+                  116,
+                  95,
+                  112,
+                  111,
+                  108,
+                  105,
+                  99,
+                  121
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "sponsor"
+              }
+            ]
+          }
+        },
+        {
           "name": "enrollment",
           "pda": {
             "seeds": [
@@ -1541,6 +1690,112 @@ export type CarePool = {
         {
           "name": "feeTreasury",
           "type": "pubkey"
+        }
+      ]
+    },
+    {
+      "name": "setAgentPolicy",
+      "docs": [
+        "Policy wallet: the sponsor sets the agent's on-chain limits (create or update)."
+      ],
+      "discriminator": [
+        138,
+        209,
+        250,
+        191,
+        75,
+        33,
+        132,
+        162
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "sponsor"
+          ]
+        },
+        {
+          "name": "sponsor",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  112,
+                  111,
+                  110,
+                  115,
+                  111,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "authority"
+              }
+            ]
+          }
+        },
+        {
+          "name": "agentPolicy",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  103,
+                  101,
+                  110,
+                  116,
+                  95,
+                  112,
+                  111,
+                  108,
+                  105,
+                  99,
+                  121
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "sponsor"
+              }
+            ]
+          }
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "perVisitCap",
+          "type": "u64"
+        },
+        {
+          "name": "dailyCap",
+          "type": "u64"
+        },
+        {
+          "name": "autoPayMax",
+          "type": "u64"
+        },
+        {
+          "name": "categories",
+          "type": "u8"
+        },
+        {
+          "name": "allowlist",
+          "type": {
+            "vec": "pubkey"
+          }
         }
       ]
     },
@@ -1830,94 +2085,22 @@ export type CarePool = {
           }
         }
       ]
-    },
-    {
-      "name": "withdrawUnreserved",
-      "docs": [
-        "Sponsor takes back unspent, unreserved funds at any time. Live reservations stay in the vault."
-      ],
-      "discriminator": [
-        32,
-        44,
-        127,
-        245,
-        239,
-        3,
-        72,
-        147
-      ],
-      "accounts": [
-        {
-          "name": "authority",
-          "signer": true,
-          "relations": [
-            "sponsor"
-          ]
-        },
-        {
-          "name": "sponsor",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  115,
-                  112,
-                  111,
-                  110,
-                  115,
-                  111,
-                  114
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "authority"
-              }
-            ]
-          }
-        },
-        {
-          "name": "vault",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  118,
-                  97,
-                  117,
-                  108,
-                  116
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "sponsor"
-              }
-            ]
-          }
-        },
-        {
-          "name": "authorityAta",
-          "writable": true
-        },
-        {
-          "name": "tokenProgram",
-          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
-        }
-      ],
-      "args": [
-        {
-          "name": "amount",
-          "type": "u64"
-        }
-      ]
     }
   ],
   "accounts": [
+    {
+      "name": "agentPolicy",
+      "discriminator": [
+        148,
+        193,
+        218,
+        129,
+        21,
+        96,
+        195,
+        77
+      ]
+    },
     {
       "name": "clinic",
       "discriminator": [
@@ -1985,6 +2168,32 @@ export type CarePool = {
     }
   ],
   "events": [
+    {
+      "name": "agentPolicySet",
+      "discriminator": [
+        217,
+        120,
+        246,
+        105,
+        17,
+        108,
+        112,
+        126
+      ]
+    },
+    {
+      "name": "clinicPaused",
+      "discriminator": [
+        174,
+        1,
+        38,
+        4,
+        182,
+        108,
+        124,
+        68
+      ]
+    },
     {
       "name": "clinicUpdated",
       "discriminator": [
@@ -2064,6 +2273,19 @@ export type CarePool = {
       ]
     },
     {
+      "name": "poolPaused",
+      "discriminator": [
+        228,
+        218,
+        62,
+        53,
+        29,
+        211,
+        159,
+        236
+      ]
+    },
+    {
       "name": "quoteReserved",
       "discriminator": [
         238,
@@ -2087,19 +2309,6 @@ export type CarePool = {
         43,
         183,
         198
-      ]
-    },
-    {
-      "name": "withdrawn",
-      "discriminator": [
-        20,
-        89,
-        223,
-        198,
-        194,
-        124,
-        219,
-        13
       ]
     }
   ],
@@ -2246,8 +2455,8 @@ export type CarePool = {
     },
     {
       "code": 6028,
-      "name": "insufficientUnreserved",
-      "msg": "Not enough unreserved funds in the sponsor pool"
+      "name": "insufficientAvailable",
+      "msg": "Not enough available (unreserved) funds in the sponsor pool"
     },
     {
       "code": 6029,
@@ -2261,16 +2470,149 @@ export type CarePool = {
     },
     {
       "code": 6031,
+      "name": "overAgentVisitCap",
+      "msg": "Above the sponsor's agent per-visit cap"
+    },
+    {
+      "code": 6032,
+      "name": "overDailyCap",
+      "msg": "Above the sponsor's agent daily cap"
+    },
+    {
+      "code": 6033,
+      "name": "clinicNotAllowlisted",
+      "msg": "Clinic is not on the sponsor's agent allowlist"
+    },
+    {
+      "code": 6034,
+      "name": "categoryNotAllowed",
+      "msg": "Care category not allowed by the sponsor's agent policy"
+    },
+    {
+      "code": 6035,
+      "name": "allowlistTooLong",
+      "msg": "Allowlist too long"
+    },
+    {
+      "code": 6036,
       "name": "vaultModeOnly",
       "msg": "Only available for vault-funded sponsors"
     },
     {
-      "code": 6032,
+      "code": 6037,
       "name": "overflow",
       "msg": "Math overflow"
     }
   ],
   "types": [
+    {
+      "name": "agentPolicy",
+      "docs": [
+        "Policy wallet: the sponsor's hard limits on what the agent key may pay, enforced on chain by",
+        "`reserve_quote` and `pay_clinic`. PDA [\"agent_policy\", sponsor]."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "sponsor",
+            "type": "pubkey"
+          },
+          {
+            "name": "perVisitCap",
+            "docs": [
+              "Max the agent may pay for one visit (on top of her own per-visit cap)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "dailyCap",
+            "docs": [
+              "Max the agent may pay across all women per rolling UTC-day window."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "autoPayMax",
+            "docs": [
+              "Above this the agent must have her approval signature, even if her own threshold is higher."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "categories",
+            "docs": [
+              "Care categories (service-class bitmask) the agent may pay for."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "allowlist",
+            "docs": [
+              "If non-empty, the agent may only pay these clinic accounts."
+            ],
+            "type": {
+              "array": [
+                "pubkey",
+                8
+              ]
+            }
+          },
+          {
+            "name": "allowlistLen",
+            "type": "u8"
+          },
+          {
+            "name": "dayStart",
+            "type": "i64"
+          },
+          {
+            "name": "spentToday",
+            "type": "u64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "agentPolicySet",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "sponsor",
+            "type": "pubkey"
+          },
+          {
+            "name": "perVisitCap",
+            "type": "u64"
+          },
+          {
+            "name": "dailyCap",
+            "type": "u64"
+          },
+          {
+            "name": "autoPayMax",
+            "type": "u64"
+          },
+          {
+            "name": "categories",
+            "type": "u8"
+          },
+          {
+            "name": "allowlistLen",
+            "type": "u8"
+          },
+          {
+            "name": "ts",
+            "type": "i64"
+          }
+        ]
+      }
+    },
     {
       "name": "carePolicy",
       "type": {
@@ -2366,6 +2708,37 @@ export type CarePool = {
           {
             "name": "bump",
             "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "clinicPaused",
+      "docs": [
+        "The audit agent (or sponsor) paused a clinic. Moves no money."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "sponsor",
+            "type": "pubkey"
+          },
+          {
+            "name": "clinic",
+            "type": "pubkey"
+          },
+          {
+            "name": "byAgent",
+            "type": "bool"
+          },
+          {
+            "name": "reason",
+            "type": "u8"
+          },
+          {
+            "name": "ts",
+            "type": "i64"
           }
         ]
       }
@@ -2696,6 +3069,10 @@ export type CarePool = {
                 32
               ]
             }
+          },
+          {
+            "name": "ts",
+            "type": "i64"
           }
         ]
       }
@@ -2746,12 +3123,40 @@ export type CarePool = {
             "type": "pubkey"
           },
           {
+            "name": "funder",
+            "type": "pubkey"
+          },
+          {
             "name": "amount",
             "type": "u64"
           },
           {
             "name": "totalFunded",
             "type": "u64"
+          },
+          {
+            "name": "ts",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "poolPaused",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "sponsor",
+            "type": "pubkey"
+          },
+          {
+            "name": "paused",
+            "type": "bool"
+          },
+          {
+            "name": "ts",
+            "type": "i64"
           }
         ]
       }
@@ -2788,6 +3193,10 @@ export type CarePool = {
           {
             "name": "reservedTotal",
             "type": "u64"
+          },
+          {
+            "name": "ts",
+            "type": "i64"
           }
         ]
       }
@@ -2864,12 +3273,16 @@ export type CarePool = {
             "type": "u64"
           },
           {
-            "name": "consumed",
-            "type": "bool"
+            "name": "reason",
+            "type": "u8"
           },
           {
             "name": "reservedTotal",
             "type": "u64"
+          },
+          {
+            "name": "ts",
+            "type": "i64"
           }
         ]
       }
@@ -2958,7 +3371,7 @@ export type CarePool = {
           {
             "name": "reserved",
             "docs": [
-              "Sum of live per-visit reservations (quotes shown for approval / being paid). Never withdrawable."
+              "Sum of live per-visit reservations (quotes shown for approval / being paid). Returns to available on pay/expiry/decline."
             ],
             "type": "u64"
           },
@@ -3085,22 +3498,6 @@ export type CarePool = {
           {
             "name": "feeBps",
             "type": "u16"
-          }
-        ]
-      }
-    },
-    {
-      "name": "withdrawn",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "sponsor",
-            "type": "pubkey"
-          },
-          {
-            "name": "amount",
-            "type": "u64"
           }
         ]
       }

@@ -58,12 +58,22 @@ pub enum CareError {
     WrongMint,
     #[msg("Wrong funding accounts for this sponsor's funding mode")]
     WrongFundingAccounts,
-    #[msg("Not enough unreserved funds in the sponsor pool")]
-    InsufficientUnreserved,
+    #[msg("Not enough available (unreserved) funds in the sponsor pool")]
+    InsufficientAvailable,
     #[msg("Reservation does not match this quote")]
     ReservationMismatch,
     #[msg("Reservation still live; only the agent or her Care Key can release it before expiry")]
     ReservationLive,
+    #[msg("Above the sponsor's agent per-visit cap")]
+    OverAgentVisitCap,
+    #[msg("Above the sponsor's agent daily cap")]
+    OverDailyCap,
+    #[msg("Clinic is not on the sponsor's agent allowlist")]
+    ClinicNotAllowlisted,
+    #[msg("Care category not allowed by the sponsor's agent policy")]
+    CategoryNotAllowed,
+    #[msg("Allowlist too long")]
+    AllowlistTooLong,
     #[msg("Only available for vault-funded sponsors")]
     VaultModeOnly,
     #[msg("Math overflow")]

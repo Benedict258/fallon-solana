@@ -1,17 +1,17 @@
 //! care_pool: Fallon's sponsored care wallet.
 //!
 //! A sponsor (university, NGO, employer) pre-funds a program-owned USDC vault for reproductive-health
-//! care. It can withdraw unreserved funds at any time and pause new reservations; amounts reserved
-//! for visits a woman is approving (or the agent is paying) cannot be withdrawn, so an approved
-//! visit never bounces. (A Subscriptions recurring-delegation mode exists as an optional, off-by-
-//! default module and is roadmap only.) An intermediary enrols pseudonymous Care Keys. Each woman signs her own
+//! care. Funds are committed to care: there is no withdrawal instruction; the sponsor can only top up
+//! and pause new reservations/payments. Amounts reserved for visits a woman is approving (or the
+//! agent is paying) are held per visit and return to the pool's available balance on expiry or
+//! decline, so an approved visit never bounces. A sponsor-set AgentPolicy (policy wallet) bounds
+//! what the agent key may pay: per-visit cap, daily cap, auto-pay max, care categories, clinic allowlist.
+//! (Subscriptions-allowance funding is roadmap only; this version accepts vault funding only.) An intermediary enrols pseudonymous Care Keys. Each woman signs her own
 //! policy (caps, auto-pay threshold, visit limit). The Care Navigator agent can move money only
 //! through `pay_clinic`, which requires, in the same transaction, a clinic-signed quote and, when
 //! her policy says so, her Care-Key approval over that exact quote plus a data-share scope (N1/N3).
 //! Each payment appends a salted receipt leaf to an on-chain Merkle tree (N4).
 use anchor_lang::prelude::*;
-use anchor_lang::solana_program::instruction::{AccountMeta, Instruction};
-use anchor_lang::solana_program::program::invoke_signed;
 use anchor_spl::associated_token::AssociatedToken;
 use anchor_spl::token::{self, Mint, MintTo, Token, TokenAccount, Transfer};
 
@@ -25,9 +25,8 @@ use error::CareError;
 use events::*;
 use state::*;
 
-declare_id!("91VUxPHsV4Z99ejN38CSRMknotje7mFZbWeP7y3Bici4");
+declare_id!("542ySyM8ndK4V5HTdtSHEd5iogcUJx3CpgR8JS8hDL7Z");
 
-pub const SUBSCRIPTIONS_PROGRAM_ID: Pubkey = pubkey!("De1egAFMkMWZSN5rYXRj9CAdheBamobVNubTsi9avR44");
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
 pub struct SponsorPolicy {
@@ -112,7 +111,7 @@ pub mod care_pool {
     // ───────── sponsor ─────────
     pub fn create_sponsor(ctx: Context<CreateSponsor>, name: [u8; 32], intermediary: Pubkey, funding_mode: u8, policy: SponsorPolicy) -> Result<()> {
         check_sponsor_policy(&policy)?;
-        require!(funding_mode == FUNDING_VAULT || funding_mode == FUNDING_DELEGATION, CareError::InvalidPolicy);
+        require!(funding_mode == FUNDING_VAULT, CareError::InvalidPolicy); // Subscriptions allowance is roadmap only
         let s = &mut ctx.accounts.sponsor;
         s.authority = ctx.accounts.authority.key();
         s.intermediary = intermediary;
@@ -133,7 +132,7 @@ pub mod care_pool {
 
     pub fn update_sponsor(ctx: Context<SponsorAdmin>, intermediary: Pubkey, funding_mode: u8, policy: SponsorPolicy) -> Result<()> {
         check_sponsor_policy(&policy)?;
-        require!(funding_mode == FUNDING_VAULT || funding_mode == FUNDING_DELEGATION, CareError::InvalidPolicy);
+        require!(funding_mode == FUNDING_VAULT, CareError::InvalidPolicy); // Subscriptions allowance is roadmap only
         let s = &mut ctx.accounts.sponsor;
         s.intermediary = intermediary;
         s.funding_mode = funding_mode;
@@ -143,6 +142,7 @@ pub mod care_pool {
 
     pub fn set_paused(ctx: Context<SponsorAdmin>, paused: bool) -> Result<()> {
         ctx.accounts.sponsor.paused = paused;
+        emit!(PoolPaused { sponsor: ctx.accounts.sponsor.key(), paused, ts: Clock::get()?.unix_timestamp });
         Ok(())
     }
 
@@ -155,24 +155,7 @@ pub mod care_pool {
         )?;
         let s = &mut ctx.accounts.sponsor;
         s.total_funded = s.total_funded.checked_add(amount).ok_or(CareError::Overflow)?;
-        emit!(PoolFunded { sponsor: s.key(), amount, total_funded: s.total_funded });
-        Ok(())
-    }
-
-    /// Sponsor takes back unspent, unreserved funds at any time. Live reservations stay in the vault.
-    pub fn withdraw_unreserved(ctx: Context<Withdraw>, amount: u64) -> Result<()> {
-        require!(amount > 0, CareError::ZeroAmount);
-        let s = &ctx.accounts.sponsor;
-        require!(s.funding_mode == FUNDING_VAULT, CareError::VaultModeOnly);
-        let unreserved = ctx.accounts.vault.amount.saturating_sub(s.reserved);
-        require!(amount <= unreserved, CareError::InsufficientUnreserved);
-        let auth = s.authority;
-        let seeds: &[&[u8]] = &[SPONSOR_SEED, auth.as_ref(), &[s.bump]];
-        token::transfer(
-            CpiContext::new_with_signer(anchor_spl::token::ID, Transfer { from: ctx.accounts.vault.to_account_info(), to: ctx.accounts.authority_ata.to_account_info(), authority: ctx.accounts.sponsor.to_account_info() }, &[seeds]),
-            amount,
-        )?;
-        emit!(Withdrawn { sponsor: s.key(), amount });
+        emit!(PoolFunded { sponsor: s.key(), funder: ctx.accounts.funder.key(), amount, total_funded: s.total_funded, ts: Clock::get()?.unix_timestamp });
         Ok(())
     }
 
@@ -200,6 +183,35 @@ pub mod care_pool {
         let c = &mut ctx.accounts.clinic;
         c.active = active;
         emit!(ClinicUpdated { sponsor: c.sponsor, clinic: c.key(), active });
+        Ok(())
+    }
+
+    /// Policy wallet: the sponsor sets the agent's on-chain limits (create or update).
+    pub fn set_agent_policy(ctx: Context<SetAgentPolicy>, per_visit_cap: u64, daily_cap: u64, auto_pay_max: u64, categories: u8, allowlist: Vec<Pubkey>) -> Result<()> {
+        require!(allowlist.len() <= MAX_ALLOWLIST, CareError::AllowlistTooLong);
+        require!(per_visit_cap > 0 && daily_cap >= per_visit_cap && auto_pay_max <= per_visit_cap, CareError::InvalidPolicy);
+        let p = &mut ctx.accounts.agent_policy;
+        p.sponsor = ctx.accounts.sponsor.key();
+        p.per_visit_cap = per_visit_cap;
+        p.daily_cap = daily_cap;
+        p.auto_pay_max = auto_pay_max;
+        p.categories = categories;
+        p.allowlist = [Pubkey::default(); MAX_ALLOWLIST];
+        for (i, k) in allowlist.iter().enumerate() { p.allowlist[i] = *k; }
+        p.allowlist_len = allowlist.len() as u8;
+        p.bump = ctx.bumps.agent_policy;
+        emit!(AgentPolicySet { sponsor: p.sponsor, per_visit_cap, daily_cap, auto_pay_max, categories, allowlist_len: p.allowlist_len, ts: Clock::get()?.unix_timestamp });
+        Ok(())
+    }
+
+    /// Audit agent (or sponsor) stops payments to a clinic. Moves no money; only the sponsor can re-activate.
+    pub fn pause_clinic(ctx: Context<PauseClinic>, reason: u8) -> Result<()> {
+        let who = ctx.accounts.signer.key();
+        let by_agent = who == ctx.accounts.config.agent;
+        require!(by_agent || who == ctx.accounts.sponsor.authority, CareError::Unauthorized);
+        let c = &mut ctx.accounts.clinic;
+        c.active = false;
+        emit!(ClinicPaused { sponsor: c.sponsor, clinic: c.key(), by_agent, reason, ts: Clock::get()?.unix_timestamp });
         Ok(())
     }
 
@@ -279,8 +291,8 @@ pub mod care_pool {
         require!(s.funding_mode == FUNDING_VAULT, CareError::VaultModeOnly);
         require!(!s.paused, CareError::Paused);
         let ixs = ctx.accounts.instructions.to_account_info();
-        let chk = check_quote(ctx.program_id, &sponsor_key, s, &enrollment_key, &ctx.accounts.enrollment, &clinic_key, &ctx.accounts.clinic, &mint_key, &ixs, now, &a)?;
-        require!(ctx.accounts.vault.amount.saturating_sub(s.reserved) >= a.amount, CareError::InsufficientUnreserved);
+        let chk = check_quote(ctx.program_id, &sponsor_key, s, &ctx.accounts.agent_policy, &enrollment_key, &ctx.accounts.enrollment, &clinic_key, &ctx.accounts.clinic, &mint_key, &ixs, now, &a)?;
+        require!(ctx.accounts.vault.amount.saturating_sub(s.reserved) >= a.amount, CareError::InsufficientAvailable);
         let r = &mut ctx.accounts.reservation;
         r.sponsor = sponsor_key;
         r.enrollment = enrollment_key;
@@ -292,7 +304,7 @@ pub mod care_pool {
         r.bump = ctx.bumps.reservation;
         let s = &mut ctx.accounts.sponsor;
         s.reserved = s.reserved.checked_add(a.amount).ok_or(CareError::Overflow)?;
-        emit!(QuoteReserved { sponsor: sponsor_key, enrollment: enrollment_key, clinic: clinic_key, nonce: a.nonce, amount: a.amount, expires_at: a.quote_expires_at, reserved_total: s.reserved });
+        emit!(QuoteReserved { sponsor: sponsor_key, enrollment: enrollment_key, clinic: clinic_key, nonce: a.nonce, amount: a.amount, expires_at: a.quote_expires_at, reserved_total: s.reserved, ts: now });
         Ok(())
     }
 
@@ -304,9 +316,10 @@ pub mod care_pool {
         let who = ctx.accounts.releaser.key();
         require!(now > r.expires_at || who == ctx.accounts.config.agent || who == ctx.accounts.enrollment.care_key, CareError::ReservationLive);
         let (amount, nonce, enrollment) = (r.amount, r.nonce, r.enrollment);
+        let reason = if who == ctx.accounts.enrollment.care_key { RELEASE_DECLINED_BY_HER } else if who == ctx.accounts.config.agent && now <= r.expires_at { RELEASE_DECLINED_VIA_AGENT } else { RELEASE_EXPIRED };
         let s = &mut ctx.accounts.sponsor;
         s.reserved = s.reserved.saturating_sub(amount);
-        emit!(ReservationReleased { sponsor: s.key(), enrollment, nonce, amount, consumed: false, reserved_total: s.reserved });
+        emit!(ReservationReleased { sponsor: s.key(), enrollment, nonce, amount, reason, reserved_total: s.reserved, ts: now });
         Ok(())
     }
 
@@ -324,7 +337,7 @@ pub mod care_pool {
         let e = &ctx.accounts.enrollment;
         require_keys_eq!(ctx.accounts.clinic_ata.key(), c.payee_ata, CareError::WrongPayee);
         let ixs = ctx.accounts.instructions.to_account_info();
-        let chk = check_quote(ctx.program_id, &sponsor_key, s, &enrollment_key, e, &clinic_key, c, &mint_key, &ixs, now,
+        let chk = check_quote(ctx.program_id, &sponsor_key, s, &ctx.accounts.agent_policy, &enrollment_key, e, &clinic_key, c, &mint_key, &ixs, now,
             &ReserveArgs { nonce: a.nonce, amount: a.amount, service: a.service, slot_start: a.slot_start, quote_expires_at: a.quote_expires_at })?;
         let (quote_hash, rolled, new_spent, visits) = (chk.quote_hash, chk.rolled, chk.new_spent, chk.visits);
 
@@ -335,10 +348,7 @@ pub mod care_pool {
             true
         } else {
             require!(!s.paused, CareError::Paused);
-            if s.funding_mode == FUNDING_VAULT {
-                let vault = ctx.accounts.vault.as_ref().ok_or(CareError::WrongFundingAccounts)?;
-                require!(vault.amount.saturating_sub(s.reserved) >= a.amount, CareError::InsufficientUnreserved);
-            }
+            require!(ctx.accounts.vault.amount.saturating_sub(s.reserved) >= a.amount, CareError::InsufficientAvailable);
             false
         };
 
@@ -346,7 +356,7 @@ pub mod care_pool {
         let amsg = sig::approval_message(&quote_hash, &a.share_scope_hash, a.approval_valid_until);
         let approval_hash = solana_sha256_hasher::hash(&amsg).to_bytes();
         let approved = a.approval_valid_until >= now && sig::has_signature(&ixs, &e.care_key, &approval_hash)?;
-        let auto_ok = e.payments > 0 && a.amount <= e.auto_pay_threshold && a.share_scope_hash == [0u8; 32];
+        let auto_ok = e.payments > 0 && a.amount <= e.auto_pay_threshold && a.amount <= ctx.accounts.agent_policy.auto_pay_max && a.share_scope_hash == [0u8; 32];
         if !approved {
             require!(auto_ok, if a.approval_valid_until != 0 { CareError::BadApprovalSig } else { CareError::ApprovalRequired });
         }
@@ -355,10 +365,9 @@ pub mod care_pool {
         let fee = (a.amount as u128 * s.fee_bps as u128 / 10_000) as u64;
         let net = a.amount - fee;
 
-        // 7. move money
-        if s.funding_mode == FUNDING_VAULT {
-            let vault = ctx.accounts.vault.as_ref().ok_or(CareError::WrongFundingAccounts)?;
-            require_keys_eq!(vault.key(), Pubkey::create_program_address(&[VAULT_SEED, sponsor_key.as_ref(), &[s.vault_bump]], ctx.program_id).map_err(|_| CareError::WrongFundingAccounts)?, CareError::WrongFundingAccounts);
+        // 7. move money from the program-owned vault (the only settlement path)
+        {
+            let vault = &ctx.accounts.vault;
             let auth = s.authority;
             let seeds: &[&[u8]] = &[SPONSOR_SEED, auth.as_ref(), &[s.bump]];
             for (to, amt) in [(ctx.accounts.clinic_ata.to_account_info(), net), (ctx.accounts.fee_ata.to_account_info(), fee)] {
@@ -366,44 +375,6 @@ pub mod care_pool {
                 token::transfer(
                     CpiContext::new_with_signer(anchor_spl::token::ID, Transfer { from: vault.to_account_info(), to, authority: ctx.accounts.sponsor.to_account_info() }, &[seeds]),
                     amt,
-                )?;
-            }
-        } else {
-            // N2: pull from the sponsor's own token account through its Subscriptions recurring
-            // delegation; our `pool` PDA is the delegatee. The Subscriptions program enforces the
-            // per-period budget and the sponsor can revoke the delegation at any time.
-            let ra = ctx.remaining_accounts;
-            require!(ra.len() >= 5, CareError::WrongFundingAccounts);
-            let (delegation, sub_auth, sponsor_ata, event_auth, subs_prog) = (&ra[0], &ra[1], &ra[2], &ra[3], &ra[4]);
-            require_keys_eq!(*subs_prog.key, SUBSCRIPTIONS_PROGRAM_ID, CareError::WrongFundingAccounts);
-            let pool = &ctx.accounts.pool;
-            let pool_seeds: &[&[u8]] = &[POOL_SEED, sponsor_key.as_ref(), &[s.pool_bump]];
-            for (to, amt) in [(ctx.accounts.clinic_ata.to_account_info(), net), (ctx.accounts.fee_ata.to_account_info(), fee)] {
-                if amt == 0 { continue; }
-                let mut data = Vec::with_capacity(73);
-                data.push(5u8); // TransferRecurring
-                data.extend_from_slice(&amt.to_le_bytes());
-                data.extend_from_slice(s.authority.as_ref()); // delegator
-                data.extend_from_slice(mint_key.as_ref());
-                let ix = Instruction {
-                    program_id: SUBSCRIPTIONS_PROGRAM_ID,
-                    accounts: vec![
-                        AccountMeta::new(*delegation.key, false),
-                        AccountMeta::new_readonly(*sub_auth.key, false),
-                        AccountMeta::new(*sponsor_ata.key, false),
-                        AccountMeta::new(*to.key, false),
-                        AccountMeta::new_readonly(mint_key, false),
-                        AccountMeta::new_readonly(anchor_spl::token::ID, false),
-                        AccountMeta::new_readonly(pool.key(), true),
-                        AccountMeta::new_readonly(*event_auth.key, false),
-                        AccountMeta::new_readonly(SUBSCRIPTIONS_PROGRAM_ID, false),
-                    ],
-                    data,
-                };
-                invoke_signed(
-                    &ix,
-                    &[delegation.clone(), sub_auth.clone(), sponsor_ata.clone(), to, ctx.accounts.mint.to_account_info(), ctx.accounts.token_program.to_account_info(), pool.to_account_info(), event_auth.clone(), subs_prog.clone()],
-                    &[pool_seeds],
                 )?;
             }
         }
@@ -419,10 +390,14 @@ pub mod care_pool {
         e.payments = e.payments.saturating_add(1);
         e.next_nonce = e.next_nonce.checked_add(1).ok_or(CareError::Overflow)?;
 
+        let ap = &mut ctx.accounts.agent_policy;
+        if chk.day_rolled { ap.day_start = now - now.rem_euclid(DAY_SECS); }
+        ap.spent_today = chk.new_today;
+
         let s = &mut ctx.accounts.sponsor;
         if reserved_ahead {
             s.reserved = s.reserved.saturating_sub(a.amount);
-            emit!(ReservationReleased { sponsor: sponsor_key, enrollment: enrollment_key, nonce: a.nonce, amount: a.amount, consumed: true, reserved_total: s.reserved });
+            emit!(ReservationReleased { sponsor: sponsor_key, enrollment: enrollment_key, nonce: a.nonce, amount: a.amount, reason: RELEASE_PAID, reserved_total: s.reserved, ts: now });
         }
         s.total_paid = s.total_paid.checked_add(a.amount).ok_or(CareError::Overflow)?;
         s.total_fees = s.total_fees.checked_add(fee).ok_or(CareError::Overflow)?;
@@ -449,6 +424,7 @@ pub mod care_pool {
             leaf,
             leaf_index,
             receipts_root: s.receipts_root,
+            ts: now,
         });
         Ok(())
     }
@@ -472,13 +448,21 @@ fn apply_sponsor_policy(s: &mut Sponsor, p: &SponsorPolicy) {
 
 // ───────── account contexts ─────────
 
-pub struct QuoteCheck { pub quote_hash: [u8; 32], pub rolled: bool, pub new_spent: u64, pub visits: u16 }
+pub struct QuoteCheck { pub quote_hash: [u8; 32], pub rolled: bool, pub new_spent: u64, pub visits: u16, pub day_rolled: bool, pub new_today: u64 }
 
 /// Shared by `reserve_quote` and `pay_clinic`: clinic, enrolment, caps, nonce, expiry and the
 /// clinic's Ed25519 signature over the exact quote (N1).
 #[allow(clippy::too_many_arguments)]
-pub fn check_quote(program_id: &Pubkey, sponsor_key: &Pubkey, s: &Sponsor, enrollment_key: &Pubkey, e: &Enrollment, clinic_key: &Pubkey, c: &Clinic, mint_key: &Pubkey, ixs: &AccountInfo, now: i64, a: &ReserveArgs) -> Result<QuoteCheck> {
+pub fn check_quote(program_id: &Pubkey, sponsor_key: &Pubkey, s: &Sponsor, ap: &AgentPolicy, enrollment_key: &Pubkey, e: &Enrollment, clinic_key: &Pubkey, c: &Clinic, mint_key: &Pubkey, ixs: &AccountInfo, now: i64, a: &ReserveArgs) -> Result<QuoteCheck> {
     require!(a.amount > 0, CareError::ZeroAmount);
+    // Policy wallet (sponsor's agent limits)
+    require!(a.amount <= ap.per_visit_cap, CareError::OverAgentVisitCap);
+    require!((a.service as usize) < SERVICE_CLASSES && ap.categories & (1 << a.service) != 0, CareError::CategoryNotAllowed);
+    require!(ap.allowlist_len == 0 || ap.allowlist[..ap.allowlist_len as usize].contains(clinic_key), CareError::ClinicNotAllowlisted);
+    let day_rolled = now >= ap.day_start.saturating_add(DAY_SECS);
+    let today = if day_rolled { 0 } else { ap.spent_today };
+    let new_today = today.checked_add(a.amount).ok_or(CareError::Overflow)?;
+    require!(new_today <= ap.daily_cap, CareError::OverDailyCap);
     require!((a.service as usize) < SERVICE_CLASSES, CareError::ServiceNotCovered);
     require!(s.allowed_services & (1 << a.service) != 0, CareError::ServiceNotCovered);
     require_keys_eq!(c.sponsor, *sponsor_key, CareError::ClinicSponsorMismatch);
@@ -506,7 +490,7 @@ pub fn check_quote(program_id: &Pubkey, sponsor_key: &Pubkey, s: &Sponsor, enrol
     // Signers sign the 32-byte sha256 digest of the canonical message (keeps the tx small).
     let quote_hash = solana_sha256_hasher::hash(&qmsg).to_bytes();
     require!(sig::has_signature(ixs, &c.quote_key, &quote_hash)?, CareError::BadQuoteSig);
-    Ok(QuoteCheck { quote_hash, rolled, new_spent, visits })
+    Ok(QuoteCheck { quote_hash, rolled, new_spent, visits, day_rolled, new_today })
 }
 
 #[derive(Accounts)]
@@ -521,6 +505,8 @@ pub struct ReserveQuote<'info> {
     pub sponsor: Box<Account<'info, Sponsor>>,
     #[account(seeds = [VAULT_SEED, sponsor.key().as_ref()], bump = sponsor.vault_bump)]
     pub vault: Box<Account<'info, TokenAccount>>,
+    #[account(seeds = [AGENT_POLICY_SEED, sponsor.key().as_ref()], bump = agent_policy.bump)]
+    pub agent_policy: Box<Account<'info, AgentPolicy>>,
     #[account(seeds = [ENROLLMENT_SEED, sponsor.key().as_ref(), enrollment.care_key.as_ref()], bump = enrollment.bump)]
     pub enrollment: Box<Account<'info, Enrollment>>,
     #[account(seeds = [CLINIC_SEED, sponsor.key().as_ref(), clinic.quote_key.as_ref()], bump = clinic.bump)]
@@ -531,6 +517,28 @@ pub struct ReserveQuote<'info> {
     #[account(address = anchor_lang::compat::solana_instructions_sysvar::ID)]
     pub instructions: UncheckedAccount<'info>,
     pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct SetAgentPolicy<'info> {
+    #[account(mut)]
+    pub authority: Signer<'info>,
+    #[account(seeds = [SPONSOR_SEED, authority.key().as_ref()], bump = sponsor.bump, has_one = authority @ CareError::Unauthorized)]
+    pub sponsor: Box<Account<'info, Sponsor>>,
+    #[account(init_if_needed, payer = authority, space = 8 + AgentPolicy::INIT_SPACE, seeds = [AGENT_POLICY_SEED, sponsor.key().as_ref()], bump)]
+    pub agent_policy: Box<Account<'info, AgentPolicy>>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct PauseClinic<'info> {
+    pub signer: Signer<'info>,
+    #[account(seeds = [CONFIG_SEED], bump = config.bump)]
+    pub config: Box<Account<'info, Config>>,
+    #[account(seeds = [SPONSOR_SEED, sponsor.authority.as_ref()], bump = sponsor.bump)]
+    pub sponsor: Box<Account<'info, Sponsor>>,
+    #[account(mut, seeds = [CLINIC_SEED, sponsor.key().as_ref(), clinic.quote_key.as_ref()], bump = clinic.bump)]
+    pub clinic: Box<Account<'info, Clinic>>,
 }
 
 #[derive(Accounts)]
@@ -621,18 +629,6 @@ pub struct Fund<'info> {
 }
 
 #[derive(Accounts)]
-pub struct Withdraw<'info> {
-    pub authority: Signer<'info>,
-    #[account(mut, seeds = [SPONSOR_SEED, authority.key().as_ref()], bump = sponsor.bump, has_one = authority @ CareError::Unauthorized)]
-    pub sponsor: Box<Account<'info, Sponsor>>,
-    #[account(mut, seeds = [VAULT_SEED, sponsor.key().as_ref()], bump = sponsor.vault_bump)]
-    pub vault: Account<'info, TokenAccount>,
-    #[account(mut, token::mint = vault.mint, token::authority = authority)]
-    pub authority_ata: Account<'info, TokenAccount>,
-    pub token_program: Program<'info, Token>,
-}
-
-#[derive(Accounts)]
 #[instruction(quote_key: Pubkey)]
 pub struct RegisterClinic<'info> {
     #[account(mut)]
@@ -702,12 +698,10 @@ pub struct PayClinic<'info> {
     pub mint: Box<Account<'info, Mint>>,
     #[account(mut, seeds = [SPONSOR_SEED, sponsor.authority.as_ref()], bump = sponsor.bump)]
     pub sponsor: Box<Account<'info, Sponsor>>,
-    /// CHECK: PDA ["pool", sponsor]: the Subscriptions delegatee (delegation mode).
-    #[account(seeds = [POOL_SEED, sponsor.key().as_ref()], bump = sponsor.pool_bump)]
-    pub pool: UncheckedAccount<'info>,
-    /// Vault mode only.
-    #[account(mut)]
-    pub vault: Option<Box<Account<'info, TokenAccount>>>,
+    #[account(mut, seeds = [VAULT_SEED, sponsor.key().as_ref()], bump = sponsor.vault_bump)]
+    pub vault: Box<Account<'info, TokenAccount>>,
+    #[account(mut, seeds = [AGENT_POLICY_SEED, sponsor.key().as_ref()], bump = agent_policy.bump)]
+    pub agent_policy: Box<Account<'info, AgentPolicy>>,
     #[account(mut, seeds = [ENROLLMENT_SEED, sponsor.key().as_ref(), enrollment.care_key.as_ref()], bump = enrollment.bump)]
     pub enrollment: Box<Account<'info, Enrollment>>,
     #[account(seeds = [CLINIC_SEED, sponsor.key().as_ref(), clinic.quote_key.as_ref()], bump = clinic.bump)]

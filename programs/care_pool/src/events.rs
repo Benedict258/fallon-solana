@@ -1,7 +1,10 @@
 use anchor_lang::prelude::*;
 
 #[event]
-pub struct PoolFunded { pub sponsor: Pubkey, pub amount: u64, pub total_funded: u64 }
+pub struct PoolFunded { pub sponsor: Pubkey, pub funder: Pubkey, pub amount: u64, pub total_funded: u64, pub ts: i64 }
+
+#[event]
+pub struct PoolPaused { pub sponsor: Pubkey, pub paused: bool, pub ts: i64 }
 
 #[event]
 pub struct Enrolled { pub sponsor: Pubkey, pub enrollment: Pubkey }
@@ -14,6 +17,13 @@ pub struct EnrollmentRevoked { pub sponsor: Pubkey, pub enrollment: Pubkey, pub 
 
 #[event]
 pub struct ClinicUpdated { pub sponsor: Pubkey, pub clinic: Pubkey, pub active: bool }
+
+/// The audit agent (or sponsor) paused a clinic. Moves no money.
+#[event]
+pub struct ClinicPaused { pub sponsor: Pubkey, pub clinic: Pubkey, pub by_agent: bool, pub reason: u8, pub ts: i64 }
+
+#[event]
+pub struct AgentPolicySet { pub sponsor: Pubkey, pub per_visit_cap: u64, pub daily_cap: u64, pub auto_pay_max: u64, pub categories: u8, pub allowlist_len: u8, pub ts: i64 }
 
 /// One per payment. Carries no free text and no health data.
 #[event]
@@ -32,13 +42,16 @@ pub struct PaymentReceipt {
     pub leaf: [u8; 32],
     pub leaf_index: u32,
     pub receipts_root: [u8; 32],
+    pub ts: i64,
 }
 
 #[event]
-pub struct QuoteReserved { pub sponsor: Pubkey, pub enrollment: Pubkey, pub clinic: Pubkey, pub nonce: u64, pub amount: u64, pub expires_at: i64, pub reserved_total: u64 }
+pub struct QuoteReserved { pub sponsor: Pubkey, pub enrollment: Pubkey, pub clinic: Pubkey, pub nonce: u64, pub amount: u64, pub expires_at: i64, pub reserved_total: u64, pub ts: i64 }
 
 #[event]
-pub struct ReservationReleased { pub sponsor: Pubkey, pub enrollment: Pubkey, pub nonce: u64, pub amount: u64, pub consumed: bool, pub reserved_total: u64 }
+pub struct ReservationReleased { pub sponsor: Pubkey, pub enrollment: Pubkey, pub nonce: u64, pub amount: u64, pub reason: u8, pub reserved_total: u64, pub ts: i64 }
 
-#[event]
-pub struct Withdrawn { pub sponsor: Pubkey, pub amount: u64 }
+pub const RELEASE_PAID: u8 = 0;
+pub const RELEASE_EXPIRED: u8 = 1;
+pub const RELEASE_DECLINED_VIA_AGENT: u8 = 2;
+pub const RELEASE_DECLINED_BY_HER: u8 = 3;

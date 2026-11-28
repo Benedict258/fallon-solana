@@ -8,6 +8,9 @@ pub const POOL_SEED: &[u8] = b"pool";
 pub const ENROLLMENT_SEED: &[u8] = b"enrollment";
 pub const CLINIC_SEED: &[u8] = b"clinic";
 pub const RESERVATION_SEED: &[u8] = b"res";
+pub const AGENT_POLICY_SEED: &[u8] = b"agent_policy";
+pub const MAX_ALLOWLIST: usize = 8;
+pub const DAY_SECS: i64 = 86_400;
 
 /// Coarse service classes. The sponsor only ever sees these four buckets.
 /// 0 consultation, 1 lab test / ultrasound, 2 follow-up, 3 medication & supplies
@@ -53,7 +56,7 @@ pub struct Sponsor {
     pub period_secs: i64,
     pub fee_bps: u16,
     pub funding_mode: u8,
-    /// Sum of live per-visit reservations (quotes shown for approval / being paid). Never withdrawable.
+    /// Sum of live per-visit reservations (quotes shown for approval / being paid). Returns to available on pay/expiry/decline.
     pub reserved: u64,
     pub paused: bool,
     pub total_funded: u64,
@@ -131,5 +134,27 @@ pub struct Reservation {
     pub amount: u64,
     pub quote_hash: [u8; 32],
     pub expires_at: i64,
+    pub bump: u8,
+}
+
+/// Policy wallet: the sponsor's hard limits on what the agent key may pay, enforced on chain by
+/// `reserve_quote` and `pay_clinic`. PDA ["agent_policy", sponsor].
+#[account]
+#[derive(InitSpace)]
+pub struct AgentPolicy {
+    pub sponsor: Pubkey,
+    /// Max the agent may pay for one visit (on top of her own per-visit cap).
+    pub per_visit_cap: u64,
+    /// Max the agent may pay across all women per rolling UTC-day window.
+    pub daily_cap: u64,
+    /// Above this the agent must have her approval signature, even if her own threshold is higher.
+    pub auto_pay_max: u64,
+    /// Care categories (service-class bitmask) the agent may pay for.
+    pub categories: u8,
+    /// If non-empty, the agent may only pay these clinic accounts.
+    pub allowlist: [Pubkey; MAX_ALLOWLIST],
+    pub allowlist_len: u8,
+    pub day_start: i64,
+    pub spent_today: u64,
     pub bump: u8,
 }

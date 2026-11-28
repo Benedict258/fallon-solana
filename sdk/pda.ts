@@ -18,4 +18,5 @@ export const reservationPda = (enrollment: PublicKey, nonce: bigint | string | n
   const n = Buffer.alloc(8); n.writeBigUInt64LE(BigInt(nonce));
   return pda([s(SEEDS.reservation), enrollment.toBuffer(), n], p);
 };
+export const agentPolicyPda = (sponsor: PublicKey, p = PROGRAM_ID) => pda([s(SEEDS.agentPolicy), sponsor.toBuffer()], p);
 export const ata = (owner: PublicKey, mint: PublicKey) => getAssociatedTokenAddressSync(mint, owner, true);

@@ -73,7 +73,7 @@ export function policyBlockers(e: EnrollmentView, s: SponsorView, amount?: bigin
   if (amount != null) {
     if (amount > BigInt(e.perVisitCap)) r.push("price above her per-visit cap");
     if (amount > BigInt(e.periodRemaining)) r.push("price above her remaining cap this period");
-    if (amount > BigInt(s.unreserved)) r.push("sponsor pool short: not enough unreserved funds");
+    if (amount > BigInt(s.available)) r.push("sponsor pool short: not enough available funds");
   }
   return r;
 }
@@ -186,7 +186,7 @@ export async function runNavigator(input: RunInput) {
   }
 
   // Approval path: hold the amount in the vault BEFORE the card is shown, so an approved visit
-  // cannot bounce and the sponsor cannot withdraw it meanwhile (spec §1A / §2.5 rule 6).
+  // cannot bounce and other visits cannot use the same funds meanwhile (spec §1A / §2.5 rule 6).
   let reservation: { signature: string; explorer: string; address: string; expiresAt: number } | null = null;
   if (decision === "needs_approval" && chosen && sponsor.fundingMode === "vault") {
     try {
@@ -275,7 +275,7 @@ export async function payWithApproval(o: { quote: SignedQuote; approval: SignedA
   if (o.approval.quoteHash !== quoteHash(o.quote) || !verifyApproval(o.approval)) throw new Error("approval does not match this quote");
   const held0 = await client.fetchReservation(new PublicKey(o.quote.enrollment), o.quote.nonce);
   // a live reservation for this exact quote already covers the amount (and settles even if paused)
-  const blockers = policyBlockers(enrollment, held0?.quoteHash === quoteHash(o.quote) ? { ...sponsor, paused: false, unreserved: (BigInt(sponsor.unreserved) + BigInt(held0.amount)).toString() } : sponsor, BigInt(o.quote.amount));
+  const blockers = policyBlockers(enrollment, held0?.quoteHash === quoteHash(o.quote) ? { ...sponsor, paused: false, available: (BigInt(sponsor.available) + BigInt(held0.amount)).toString() } : sponsor, BigInt(o.quote.amount));
   if (blockers.length) throw Object.assign(new Error(blockers.join("; ")), { status: 409 });
   const chosenHash = quoteHash(o.quote);
   const digest = decisionDigest(RANKING_VERSION, o.shortlistHashes?.length ? o.shortlistHashes : [chosenHash], chosenHash);

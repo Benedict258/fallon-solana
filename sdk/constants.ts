@@ -12,6 +12,7 @@ export const SEEDS = {
   clinic: "clinic",
   pool: "pool",
   reservation: "res",
+  agentPolicy: "agent_policy",
 } as const;
 
 /** Coarse service classes. The sponsor only ever sees these four buckets. */

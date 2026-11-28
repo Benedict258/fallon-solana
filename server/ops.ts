@@ -67,7 +67,8 @@ export async function submitRelayTx(b64: string) {
   if (!tx.feePayer?.equals(env.agent.publicKey)) throw Object.assign(new Error("fee payer must be the relayer"), { status: 400 });
   const ixs = tx.instructions.filter((i) => !i.programId.equals(ComputeBudgetProgram.programId));
   if (ixs.length !== 1 || !ixs[0].programId.equals(client.programId)) throw Object.assign(new Error("only one care_pool instruction may be relayed"), { status: 400 });
-  const allowed = ["set_policy", "revoke_enrollment"].map((n) => Buffer.from((client.program.idl as any).instructions.find((i: any) => i.name === n).discriminator));
+  const norm = (n: string) => n.replace(/_/g, "").toLowerCase();
+  const allowed = ["set_policy", "revoke_enrollment"].map((n) => Buffer.from((client.program.idl as any).instructions.find((i: any) => norm(i.name) === norm(n)).discriminator));
   if (!allowed.some((d) => ixs[0].data.subarray(0, 8).equals(d))) throw Object.assign(new Error("instruction not relayable"), { status: 400 });
   // the agent must not be asked to sign as anything but fee payer
   if (ixs[0].keys.some((k) => k.isSigner && k.pubkey.equals(env.agent.publicKey))) throw Object.assign(new Error("relayer cannot co-sign instructions"), { status: 400 });
@@ -131,15 +132,6 @@ export async function revokeDelegation() {
   const sig = await sendIxs([revokeDelegationIx(env.sponsorAuthority.publicKey, client.delegationOf(env.sponsorAuthority.publicKey))], [env.sponsorAuthority]);
   return { signature: sig, explorer: explorer(sig) };
 }
-/** Vault custody: the sponsor takes back unspent, unreserved funds at any time. */
-export async function withdrawUnreserved(amount: bigint) {
-  const { env, client, sponsor } = chain();
-  const s = await client.fetchSponsor(sponsor);
-  if (!s) throw Object.assign(new Error("sponsor not initialised"), { status: 404 });
-  if (amount <= 0n || amount > BigInt(s.unreserved)) throw Object.assign(new Error(`amount must be between 0 and the unreserved balance (${fromUnits(s.unreserved)} USDC)`), { status: 400 });
-  const sig = await sendIxs([await client.withdrawUnreserved(env.sponsorAuthority.publicKey, amount)], [env.sponsorAuthority]);
-  return { signature: sig, explorer: explorer(sig) };
-}
 export async function setClinicActive(clinic: string, active: boolean) {
   const { env, client } = chain();
   const sig = await sendIxs([await client.setClinicActive(env.sponsorAuthority.publicKey, new PublicKey(clinic), active)], [env.sponsorAuthority]);
@@ -169,7 +161,7 @@ export function newDemoCareKey() {
   return { publicKey: new PublicKey(kp.publicKey).toBase58(), secretKey: Buffer.from(kp.secretKey).toString("hex") };
 }
 
-/** Demo sponsor deposit (mints devnet test-USDC to the sponsor first; real deployments deposit real USDC). */
+/** Sponsor deposit / top-up. Funds are committed to care: there is no withdrawal. Demo (mints devnet test-USDC to the sponsor first; real deployments deposit real USDC). */
 export async function deposit(amount: bigint) {
   const { env, client, sponsor } = chain();
   if (amount <= 0n) throw Object.assign(new Error("amountUsd must be > 0"), { status: 400 });

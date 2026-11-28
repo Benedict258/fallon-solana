@@ -183,8 +183,8 @@ on("GET", "/api/sponsor", async () => {
     kThreshold: K_MIN,
     totals: { paidUsd: fromUnits(s.totalPaid), feesUsd: fromUnits(s.totalFees), payments: s.payments, budgetAvailableUsd: fromUnits(s.budget.available) },
     custody: s.fundingMode === "vault" ? {
-      mode: "vault", vaultUsd: fromUnits(s.budget.available), reservedUsd: fromUnits(s.reserved), withdrawableUsd: fromUnits(s.unreserved),
-      note: "Program-owned vault. Unreserved funds are withdrawable any time; amounts reserved for visits being approved or paid are not.",
+      mode: "vault", vaultUsd: fromUnits(s.budget.available), reservedUsd: fromUnits(s.reserved), availableUsd: fromUnits(s.available),
+      note: "Program-owned vault. Funds are committed to care and cannot be withdrawn; reserved amounts are held per visit and return to available on expiry or decline.",
     } : { mode: "delegation (optional allowance module, roadmap)" },
     clinics: clinics.map((c) => ({ address: c.address, name: c.name, active: c.active, services: c.serviceNames, verifiedUntil: c.verifiedUntil })),
     receipts: receipts.map((x) => ({ explorer: explorer(x.signature), clinic: x.clinic, amountUsd: fromUnits(x.amount), feeUsd: fromUnits(x.fee), service: x.service, leaf: x.leaf, leafIndex: x.leafIndex, decisionDigest: x.decisionDigest, userApproved: x.userApproved, blockTime: x.blockTime })),
@@ -193,7 +193,6 @@ on("GET", "/api/sponsor", async () => {
 on("POST", "/api/sponsor/clinic", async (r) => ops.setClinicActive(String(r.body?.clinic), !!r.body?.active));
 on("POST", "/api/sponsor/pause", async (r) => ops.setPaused(!!r.body?.paused));
 on("POST", "/api/sponsor/delegation", async (r) => (r.body?.action === "revoke" ? ops.revokeDelegation() : ops.grantDelegation()));
-on("POST", "/api/sponsor/withdraw", async (r) => ops.withdrawUnreserved(toUnits(Number(r.body?.amountUsd ?? 0))));
 on("POST", "/api/sponsor/deposit", async (r) => ops.deposit(toUnits(Number(r.body?.amountUsd ?? 0))));
 on("POST", "/api/demo/heal", async () => ops.demoHeal());
 on("POST", "/api/demo/carekey", async () => ops.newDemoCareKey()); // convenience for scripts; browsers generate their own

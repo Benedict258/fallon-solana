@@ -54,7 +54,7 @@ export async function runSeed(opts: { log?: (s: string) => void } = {}) {
     sendAndConfirmTransaction(conn, new Transaction().add(...ixs), signers, { commitment: "confirmed" });
 
   // SOL for the relayer (pays her fees + rent) and the sponsor (pays its own account rent)
-  const need: [PublicKey, number][] = [[agent.publicKey, local ? 20 : 0.5], [sponsorAuth.publicKey, local ? 5 : 0.15]];
+  const need: [PublicKey, number][] = [[agent.publicKey, Number(process.env.SEED_AGENT_SOL ?? (local ? 20 : 0.2))], [sponsorAuth.publicKey, Number(process.env.SEED_SPONSOR_SOL ?? (local ? 5 : 0.06))]];
   for (const [pk, sol] of need) {
     const bal = (await conn.getBalance(pk)) / LAMPORTS_PER_SOL;
     if (bal >= sol * 0.5) continue;

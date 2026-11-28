@@ -19,10 +19,10 @@ export interface SponsorView {
   address: string; authority: string; intermediary: string; name: string;
   allowedServices: number; maxPerVisit: string; maxPerPeriod: string; maxVisitsPerPeriod: number; periodSecs: number;
   feeBps: number; fundingMode: "vault" | "delegation"; paused: boolean;
-  /** Vault funds held by live per-visit reservations (not withdrawable). */
+  /** Vault funds held by live per-visit reservations. */
   reserved: string;
-  /** Vault balance minus reserved: what the sponsor can withdraw now and what new visits can use. */
-  unreserved: string;
+  /** Pool available balance = vault balance - reserved: what new visits can use. (Funds are committed to care; there is no withdrawal.) */
+  available: string;
   totalFunded: string; totalPaid: string; totalFees: string; payments: number;
   enrolled: number; activeEnrollments: number; clinics: number;
   byService: { service: string; count: number; amount: string }[];
@@ -72,6 +72,7 @@ export class CarePoolClient {
   poolOf(sponsor: PublicKey) { return P.poolPda(sponsor, this.programId); }
   enrollmentOf(sponsor: PublicKey, careKey: PublicKey) { return P.enrollmentPda(sponsor, careKey, this.programId); }
   clinicOf(sponsor: PublicKey, quoteKey: PublicKey) { return P.clinicPda(sponsor, quoteKey, this.programId); }
+  agentPolicyOf(sponsor: PublicKey) { return P.agentPolicyPda(sponsor, this.programId); }
   reservationOf(enrollment: PublicKey, nonce: bigint | string | number) { return P.reservationPda(enrollment, nonce, this.programId); }
   /** The sponsor's recurring delegation to our pool PDA (delegation mode). */
   delegationOf(sponsorAuthority: PublicKey) {
@@ -106,17 +107,32 @@ export class CarePoolClient {
   fund(funder: PublicKey, sponsor: PublicKey, amount: bigint) {
     return this.program.methods.fund(bn(amount)).accountsPartial({ funder, funderAta: P.ata(funder, this.mint), sponsor, vault: this.vaultOf(sponsor) }).instruction();
   }
-  /** Sponsor takes back unspent, unreserved funds (any time). */
-  withdrawUnreserved(authority: PublicKey, amount: bigint) {
+  /** Policy wallet: sponsor sets the agent's on-chain limits (per-visit cap, daily cap, auto-pay max, categories, clinic allowlist). */
+  setAgentPolicy(authority: PublicKey, p: AgentPolicyInput) {
     const sponsor = this.sponsorOf(authority);
-    return this.program.methods.withdrawUnreserved(bn(amount)).accountsPartial({ authority, sponsor, vault: this.vaultOf(sponsor), authorityAta: P.ata(authority, this.mint) }).instruction();
+    return this.program.methods.setAgentPolicy(bn(p.perVisitCap), bn(p.dailyCap), bn(p.autoPayMax), p.categories, p.allowlist ?? [])
+      .accountsPartial({ authority, sponsor, agentPolicy: this.agentPolicyOf(sponsor) }).instruction();
+  }
+  async fetchAgentPolicy(sponsor: PublicKey) {
+    const a = await this.program.account.agentPolicy.fetchNullable(this.agentPolicyOf(sponsor));
+    if (!a) return null;
+    const dayRolled = Date.now() / 1000 >= a.dayStart.toNumber() + 86400;
+    return {
+      address: this.agentPolicyOf(sponsor).toBase58(), perVisitCap: s(a.perVisitCap), dailyCap: s(a.dailyCap), autoPayMax: s(a.autoPayMax),
+      categories: a.categories, categoryNames: SERVICES.filter((_, i) => a.categories & (1 << i)),
+      allowlist: a.allowlist.slice(0, a.allowlistLen).map((k: PublicKey) => k.toBase58()), spentToday: dayRolled ? "0" : s(a.spentToday), dayStart: a.dayStart.toNumber(),
+    };
+  }
+  /** Audit agent (config.agent) or sponsor authority pauses a clinic. Moves no money. */
+  pauseClinic(signer: PublicKey, sponsor: PublicKey, clinic: PublicKey, reason: number) {
+    return this.program.methods.pauseClinic(reason).accountsPartial({ signer, config: this.config, sponsor, clinic }).instruction();
   }
   /** Agent accepts a signed quote and holds its amount in the vault (before the approval card). Returns [ed25519 ix, reserve ix]. */
   async reserveQuote(agent: PublicKey, q: SignedQuote): Promise<TransactionInstruction[]> {
     const enrollment = new PublicKey(q.enrollment), sponsor = new PublicKey(q.sponsor);
     const ix = await this.program.methods
       .reserveQuote({ nonce: bn(q.nonce), amount: bn(q.amount), service: q.service, slotStart: bn(q.slotStart), quoteExpiresAt: bn(q.expiresAt) })
-      .accountsPartial({ agent, config: this.config, mint: this.mint, sponsor, vault: this.vaultOf(sponsor), enrollment, clinic: new PublicKey(q.clinic), reservation: this.reservationOf(enrollment, q.nonce), instructions: SYSVAR_INSTRUCTIONS_PUBKEY })
+      .accountsPartial({ agent, config: this.config, mint: this.mint, sponsor, vault: this.vaultOf(sponsor), enrollment, clinic: new PublicKey(q.clinic), reservation: this.reservationOf(enrollment, q.nonce), agentPolicy: this.agentPolicyOf(sponsor), instructions: SYSVAR_INSTRUCTIONS_PUBKEY })
       .instruction();
     return [quoteEd25519Ix(q), ix];
   }
@@ -168,18 +184,6 @@ export class CarePoolClient {
   }): Promise<TransactionInstruction[]> {
     const q = o.quote;
     const sponsor = new PublicKey(o.sponsor.address);
-    const remaining: AccountMeta[] = [];
-    const delegationMode = o.sponsor.fundingMode === "delegation";
-    if (delegationMode) {
-      const sa = subscriptionAuthorityPda(o.sponsorAuthority, this.mint);
-      remaining.push(
-        { pubkey: this.delegationOf(o.sponsorAuthority), isSigner: false, isWritable: true },
-        { pubkey: sa, isSigner: false, isWritable: false },
-        { pubkey: P.ata(o.sponsorAuthority, this.mint), isSigner: false, isWritable: true },
-        { pubkey: eventAuthorityPda(), isSigner: false, isWritable: false },
-        { pubkey: SUBSCRIPTIONS_PROGRAM_ID, isSigner: false, isWritable: false },
-      );
-    }
     const ix = await this.program.methods
       .payClinic({
         nonce: bn(q.nonce), amount: bn(q.amount), service: q.service, slotStart: bn(q.slotStart), quoteExpiresAt: bn(q.expiresAt),
@@ -189,13 +193,11 @@ export class CarePoolClient {
         receiptCommitment: h32(o.receiptCommitment),
       })
       .accountsPartial({
-        agent: o.agent, config: this.config, mint: this.mint, sponsor, pool: this.poolOf(sponsor),
-        vault: delegationMode ? null : this.vaultOf(sponsor),
+        agent: o.agent, config: this.config, mint: this.mint, sponsor, vault: this.vaultOf(sponsor), agentPolicy: this.agentPolicyOf(sponsor),
         enrollment: new PublicKey(q.enrollment), clinic: new PublicKey(q.clinic), clinicAta: new PublicKey(q.payeeAta),
         feeAta: P.ata(o.feeTreasury, this.mint), reservation: o.reserved ? this.reservationOf(new PublicKey(q.enrollment), q.nonce) : null,
         instructions: SYSVAR_INSTRUCTIONS_PUBKEY, tokenProgram: TOKEN_PROGRAM_ID,
       })
-      .remainingAccounts(remaining)
       .instruction();
     return [quoteEd25519Ix(q), ...(o.approval ? [approvalEd25519Ix(o.approval)] : []), ix];
   }
@@ -227,7 +229,7 @@ export class CarePoolClient {
       allowedServices: a.allowedServices, maxPerVisit: s(a.maxPerVisit), maxPerPeriod: s(a.maxPerPeriod), maxVisitsPerPeriod: a.maxVisitsPerPeriod, periodSecs: a.periodSecs.toNumber(),
       feeBps: a.feeBps, fundingMode: mode, paused: a.paused,
       reserved: s(a.reserved),
-      unreserved: (() => { const v = BigInt(budget.available) - BigInt(s(a.reserved)); return (mode === "vault" ? (v > 0n ? v : 0n) : BigInt(budget.available)).toString(); })(),
+      available: (() => { const v = BigInt(budget.available) - BigInt(s(a.reserved)); return (mode === "vault" ? (v > 0n ? v : 0n) : BigInt(budget.available)).toString(); })(),
       totalFunded: s(a.totalFunded), totalPaid: s(a.totalPaid), totalFees: s(a.totalFees), payments: a.payments.toNumber(),
       enrolled: a.enrolled, activeEnrollments: a.activeEnrollments, clinics: a.clinics,
       byService: SERVICES.map((n, i) => ({ service: n, count: a.serviceCount[i], amount: s(a.serviceAmount[i]) })),
@@ -268,36 +270,44 @@ export class CarePoolClient {
   }
 
   /** Decodes PaymentReceipt events from the program's recent transactions (the chain is the index). */
+  /** Confirmed transactions never change, so parsed receipts (or "no receipt") are cached by signature. */
+  private receiptCache = new Map<string, PaymentReceiptEvent[]>();
   async listPaymentReceipts(f: { sponsor?: string; clinic?: string; enrollment?: string; limit?: number } = {}): Promise<PaymentReceiptEvent[]> {
     const parser = new EventParser(this.programId, new BorshCoder(this.program.idl as any));
-    const sigs = await this.connection.getSignaturesForAddress(this.programId, { limit: f.limit ?? 200 }, "confirmed");
-    const ok = sigs.filter((x) => !x.err);
-    const out: PaymentReceiptEvent[] = [];
-    for (let i = 0; i < ok.length; i += 50) {
-      const batch = ok.slice(i, i + 50);
-      const txs = await this.connection.getTransactions(batch.map((b) => b.signature), { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
-      txs.forEach((tx, j) => {
-        if (!tx?.meta?.logMessages) return;
-        for (const ev of parser.parseLogs(tx.meta.logMessages)) {
+    // Scan the narrowest address: every pay_clinic writes the sponsor and reads the clinic/enrollment.
+    const scan = new PublicKey(f.enrollment ?? f.clinic ?? f.sponsor ?? this.programId);
+    const sigs = (await this.connection.getSignaturesForAddress(scan, { limit: f.limit ?? 200 }, "confirmed")).filter((x) => !x.err);
+    const todo = sigs.filter((x) => !this.receiptCache.has(x.signature));
+    const fetchOne = async (sig: string) => {
+      for (let attempt = 0; ; attempt++) {
+        try { return await this.connection.getTransaction(sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }); }
+        catch (e) { if (attempt >= 4) throw e; await new Promise((r) => setTimeout(r, 400 * 2 ** attempt)); }
+      }
+    };
+    for (let i = 0; i < todo.length; i += 4) {
+      await Promise.all(todo.slice(i, i + 4).map(async ({ signature }) => {
+        const tx = await fetchOne(signature);
+        const evs: PaymentReceiptEvent[] = [];
+        if (tx?.meta?.logMessages) for (const ev of parser.parseLogs(tx.meta.logMessages)) {
           if (ev.name !== "paymentReceipt" && ev.name !== "PaymentReceipt") continue;
           const d: any = ev.data;
-          const r: PaymentReceiptEvent = {
-            signature: batch[j].signature, slot: tx.slot, blockTime: tx.blockTime ?? null,
+          evs.push({
+            signature, slot: tx.slot, blockTime: tx.blockTime ?? null,
             sponsor: d.sponsor.toBase58(), enrollment: d.enrollment.toBase58(), clinic: d.clinic.toBase58(), nonce: s(d.nonce),
             amount: s(d.amount), fee: s(d.fee), service: SERVICES[d.service] ?? String(d.service), slotStart: Number(s(d.slotStart)),
             shareScopeHash: hex(d.shareScopeHash), decisionDigest: hex(d.decisionDigest), userApproved: d.userApproved,
             leaf: hex(d.leaf), leafIndex: d.leafIndex, receiptsRoot: hex(d.receiptsRoot),
-          };
-          if (f.sponsor && r.sponsor !== f.sponsor) continue;
-          if (f.clinic && r.clinic !== f.clinic) continue;
-          if (f.enrollment && r.enrollment !== f.enrollment) continue;
-          out.push(r);
+          });
         }
-      });
+        if (tx) this.receiptCache.set(signature, evs);
+      }));
     }
+    const out = sigs.flatMap((x) => this.receiptCache.get(x.signature) ?? []).filter((r) =>
+      (!f.sponsor || r.sponsor === f.sponsor) && (!f.clinic || r.clinic === f.clinic) && (!f.enrollment || r.enrollment === f.enrollment));
     return out.sort((a, b) => b.leafIndex - a.leafIndex);
   }
 }
 
+export interface AgentPolicyInput { perVisitCap: bigint; dailyCap: bigint; autoPayMax: bigint; categories: number; allowlist?: PublicKey[] }
 export interface SponsorPolicyInput { allowedServices: number; maxPerVisit: bigint; maxPerPeriod: bigint; maxVisitsPerPeriod: number; periodSecs: number; feeBps: number }
 export interface CarePolicyInput { policyNonce: bigint | number; perVisitCap: bigint; periodCap: bigint; autoPayThreshold: bigint; maxVisitsPerPeriod: number; consentBits: number }
