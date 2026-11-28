@@ -200,6 +200,8 @@ The hosted demo is public, so `server/guard.ts` protects every route that writes
 
 Responses are friendly JSON: `403 {code:"admin_only"}`, `429 {code:"rate_limited", retryAfterSec}`, `429 {code:"daily_cap"}`, `503 {code:"sol_floor", balances}`. Read-only routes are never guarded. `GET /api/guard` shows the current settings. Counters live in memory, one set per serverless instance: enough to stop casual abuse of a devnet demo, but not a security boundary. Set `FALLON_GUARD=off` for local tests.
 
+**CORS:** `/api/*` answers browser calls from `https://*.lovable.app`, `https://*.lovableproject.com`, `https://*.vercel.app` (incl. this deployment) and `http://localhost:*`, with `OPTIONS` preflight; allowed request headers are `Content-Type` and `Authorization`. Other origins get no allow header. `x-fallon-admin-token` is never allowed cross-origin, and admin routes return 403 `admin_same_origin_only` when a foreign `Origin` is present (`server/cors.ts`). Preflights do not count against rate limits.
+
 ## 9. Run it
 
 Prerequisites: Node 20+, Rust, Solana CLI 2.x, Anchor 1.2.
