@@ -62,7 +62,7 @@ function FindingCare() {
     ["Symptom", flag ? flag.label : "Pattern from her on-device log", !!flag],
     ["Search", note("list_clinics") ?? "Verified, allowlisted clinics near her that offer the service", !!r],
     ["Signed prices", note("request_quotes") ?? "Each clinic signs a price quote (Ed25519)", !!r],
-    ["Price guard", r ? `Checked against public price lists (${note("price_check") ?? "ok"})` : "Quotes checked against public price lists (Firecrawl)", !!r],
+    ["Price guard", r ? (() => { const cs = r.candidates ?? []; const ok = cs.filter((c: any) => c.priceCheck?.status === "ok").length; return `${ok} of ${cs.length} quotes within the clinic's public list price (more than 2× is flagged)`; })() : "Quotes checked against public price lists (Firecrawl)", !!r],
     ["Choose", r?.chosenId ? `Best match: ${clinicName(r.candidates?.find((c: any) => c.id === r.chosenId)?.name ?? r.chosenId)}${r.shopping?.savingsVsMedianUsd > 0 ? ` (${usd(r.shopping.savingsVsMedianUsd)} below the median quote)` : ""}` : "Price 50% · distance 30% · wait 20%, within her limits", !!r?.chosenId],
     ["Pay", v ? `Paid ${usd(v.priceUsd)} on devnet${v.autoPaid ? " automatically (under her auto-pay limit)" : " after her Care Key approval"}` : "The program pays the clinic from the pool", !!v],
   ];
@@ -72,7 +72,7 @@ function FindingCare() {
       <ol className="stack" style={{ gap: 6 }}>{steps.map(([k, t, done], i) => <li key={k} className="row small" style={{ alignItems: "flex-start", opacity: done ? 1 : 0.55 }}><span className={`check-dot ${done ? "done" : ""}`}>{done ? <Check size={12} /> : i + 1}</span><span><strong style={{ fontWeight: 500 }}>{k}.</strong> {t}</span></li>)}</ol>
       {r?.candidates?.length > 0 && (
         <div style={{ overflowX: "auto" }}>
-          <table className="table" data-testid="compare-table"><thead><tr><th>Clinic</th><th>Signed price</th><th>Public list price</th><th>Distance</th><th>Wait</th><th>Rating</th><th>Score</th></tr></thead>
+          <table className="table" data-testid="compare-table"><thead><tr><th>Clinic</th><th>Signed price</th><th>Public list price</th><th>Distance</th><th>Wait</th><th>Rating</th><th title="Price 50%, distance 30%, wait 20%">Score (lower is better)</th></tr></thead>
             <tbody>{r.candidates.map((c: any) => { const lp = Object.values(c.listPrices ?? {}).find((x: any) => c.priceCheck?.median != null && Math.abs((x[0] + x[1]) / 2 - c.priceCheck.median) < 0.01) as [number, number] | undefined; return (
               <tr key={c.id} style={c.id === r.chosenId ? { background: "var(--primary-tint, rgba(110,31,58,.08))" } : undefined}>
                 <td className="small">{c.id === r.chosenId && <strong>✓ </strong>}{clinicName(c.name)}<div className="tiny muted">{c.city}{c.probation ? " · new clinic" : ""}</div></td>

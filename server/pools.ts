@@ -28,7 +28,7 @@ export const POOL_RULES = { faucetMaxUsd: 10_000, solDrip: 0.05, solDripBelow: 0
 
 export interface PoolProfile {
   programName: string; contactName?: string; contactEmail?: string; focus?: string; country?: string;
-  adminWallet: string; owner: "wallet"; createdAt: number; updatedAt: number; createTxs?: string[];
+  adminWallet: string; owner: "wallet"; createdAt: number; updatedAt: number; createTxs?: string[]; hidden?: boolean;
 }
 
 function walletKey(v: unknown, what = "wallet") {
@@ -129,7 +129,8 @@ const publicProfile = (pool: string, p: PoolProfile) => ({ pool, name: p.program
 export async function listPools() {
   const { demoSponsor } = chain();
   const all = await getStore().listDocs<PoolProfile & { id?: string }>("sponsor_profile");
-  const pools = all.filter((p) => p.owner === "wallet" && p.adminWallet).map((p) => {
+  // Only pools whose create transactions landed; test pools can be delisted (hidden) without touching the chain.
+  const pools = all.filter((p) => p.owner === "wallet" && p.adminWallet && p.createTxs?.length && !p.hidden).map((p) => {
     const pool = chain().client.sponsorOf(new PublicKey(p.adminWallet)).toBase58();
     return publicProfile(pool, p);
   });
