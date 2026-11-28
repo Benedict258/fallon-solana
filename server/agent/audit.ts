@@ -35,7 +35,7 @@ export async function runAudit() {
     const amt = Number(fromUnits(e.amount));
     const ts = e.blockTime ?? 0;
     const dup = events.slice(0, i).find((p) => p.enrollment === e.enrollment && p.clinic === e.clinic && p.service === e.service && Math.abs((p.blockTime ?? 0) - ts) <= AUDIT_RULES.duplicateWindowSecs);
-    if (dup) findings.push({ kind: "duplicate", signature: e.signature, clinic: e.clinic, detail: `same pseudonymous enrolment, clinic and ${e.service} as ${dup.signature.slice(0, 8)}… within 24h` });
+    if (dup) findings.push({ kind: "duplicate", signature: e.signature, clinic: e.clinic, detail: `same pseudonymous enrolment, clinic and care category as ${dup.signature.slice(0, 8)}… within 24h` });
     const prior = events.slice(0, i).filter((p) => p.clinic === e.clinic && p.service === e.service).map((p) => Number(fromUnits(p.amount)));
     const med = prior.length >= 3 ? median(prior) : null;
     const lmax = listMax(e.clinic, e.service);

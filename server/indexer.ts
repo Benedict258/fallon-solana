@@ -40,7 +40,7 @@ export async function syncSponsor(o: { force?: boolean } = {}) {
             leaf: hex(d.leaf), leafIndex: d.leafIndex, receiptsRoot: hex(d.receiptsRoot), decisionDigest: hex(d.decisionDigest), ts, explorer: explorer(tx.signature),
           };
           await store.putReceipt(r); receipts++;
-          note = { ...base, kind: "payment", severity: "info", title: `Paid ${fromUnits(r.amount)} USDC to ${r.clinicName ?? r.clinic.slice(0, 6)}`, body: `${r.service}; clinic received ${fromUnits(r.net)}, fee ${fromUnits(r.fee)}; ${r.userApproved ? "approved by her Care Key" : "auto-paid within policy"}; receipt leaf #${r.leafIndex}.`, data: { amount: r.amount, fee: r.fee, clinic: r.clinic, service: r.service, leafIndex: r.leafIndex } };
+          note = { ...base, kind: "payment", severity: "info", title: `Paid ${fromUnits(r.amount)} USDC to ${r.clinicName ?? r.clinic.slice(0, 6)}`, body: `Clinic received ${fromUnits(r.net)}, fee ${fromUnits(r.fee)}; ${r.userApproved ? "approved by her Care Key" : "auto-paid within policy"}; receipt leaf #${r.leafIndex}.`, data: { amount: r.amount, fee: r.fee, clinic: r.clinic, leafIndex: r.leafIndex } };
           break;
         }
         case "quoteReserved":
@@ -74,10 +74,24 @@ export async function notify(n: Omit<SponsorNotification, "sponsor" | "ts"> & { 
   return getStore().putNotification({ ...n, sponsor: sponsor.toBase58(), ts: n.ts ?? Math.floor(Date.now() / 1000) });
 }
 
+export const K_MIN = 5;
+/** Per-row receipts never carry the care category (it can hint at a person in small cohorts). */
+export function publicReceipt(r: SponsorReceipt) {
+  const { service: _omit, ...rest } = r;
+  return rest;
+}
+/** Care categories only as aggregates with at least K_MIN payments. */
+export function serviceAggregates(rows: SponsorReceipt[]) {
+  const m = new Map<string, { count: number; amount: bigint }>();
+  for (const r of rows) { const x = m.get(r.service) ?? { count: 0, amount: 0n }; x.count++; x.amount += BigInt(r.amount); m.set(r.service, x); }
+  const shown = [...m].filter(([, x]) => x.count >= K_MIN).map(([service, x]) => ({ service, count: x.count, amountUsd: fromUnits(x.amount) }));
+  const hidden = [...m].filter(([, x]) => x.count < K_MIN).reduce((a, [, x]) => ({ count: a.count + x.count, amount: a.amount + x.amount }), { count: 0, amount: 0n });
+  return { kThreshold: K_MIN, byService: shown, otherCategories: hidden.count ? { count: hidden.count, amountUsd: fromUnits(hidden.amount), note: `categories with fewer than ${K_MIN} payments are merged` } : null };
+}
 export function receiptsCsv(rows: SponsorReceipt[]) {
-  const cols = ["ts_iso", "signature", "clinic", "clinic_name", "service", "amount_usdc", "fee_usdc", "net_usdc", "fee_bps", "user_approved", "leaf_index", "leaf", "receipts_root", "decision_digest", "explorer"];
+  const cols = ["ts_iso", "signature", "clinic", "clinic_name", "amount_usdc", "fee_usdc", "net_usdc", "fee_bps", "user_approved", "leaf_index", "leaf", "receipts_root", "decision_digest", "explorer"];
   const esc = (v: unknown) => { const t = String(v ?? ""); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
-  return [cols.join(","), ...rows.map((r) => [new Date(r.ts * 1000).toISOString(), r.signature, r.clinic, r.clinicName, r.service, fromUnits(r.amount), fromUnits(r.fee), fromUnits(r.net), r.feeBps, r.userApproved, r.leafIndex, r.leaf, r.receiptsRoot, r.decisionDigest, r.explorer].map(esc).join(","))].join("\n");
+  return [cols.join(","), ...rows.map((r) => [new Date(r.ts * 1000).toISOString(), r.signature, r.clinic, r.clinicName, fromUnits(r.amount), fromUnits(r.fee), fromUnits(r.net), r.feeBps, r.userApproved, r.leafIndex, r.leaf, r.receiptsRoot, r.decisionDigest, r.explorer].map(esc).join(","))].join("\n");
 }
 
 /** Email digest STUB: builds the message; sending is not wired (no mail provider configured). */

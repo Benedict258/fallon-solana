@@ -3,6 +3,7 @@
  * scripts/dev-server.ts locally. See README "API" for the contract.
  */
 import { sweepExpiredReservations } from "./agent/sweeper";
+import { publicReceipt, serviceAggregates } from "./indexer";
 import { PublicKey } from "@solana/web3.js";
 import nacl from "tweetnacl";
 import { fromUnits, toUnits, shareScopeHash, decryptAsClinic, receiptLeaf, proofOf, verifyProof, type SignedQuote, type SignedApproval, type ShareScope } from "../sdk";
@@ -181,7 +182,8 @@ on("GET", "/api/sponsor", async () => {
   const { client, sponsor } = chain();
   const s = await client.fetchSponsor(sponsor);
   if (!s) throw bad("sponsor not initialised", 404);
-  const receipts = await client.listPaymentReceipts({ sponsor: s.address });
+  await syncSponsor().catch(() => undefined);
+  const receipts = await getStore().listReceipts(sponsor.toBase58());
   const clinics = await client.listClinics(sponsor);
   const gate = (n: number) => (n >= K_MIN ? n : `<${K_MIN}`);
   return {
@@ -195,7 +197,7 @@ on("GET", "/api/sponsor", async () => {
     } : { mode: "unsupported" },
     agentPolicy: await client.fetchAgentPolicy(sponsor),
     clinics: clinics.map((c) => ({ address: c.address, name: c.name, active: c.active, services: c.serviceNames, verifiedUntil: c.verifiedUntil })),
-    receipts: receipts.map((x) => ({ explorer: explorer(x.signature), clinic: x.clinic, amountUsd: fromUnits(x.amount), feeUsd: fromUnits(x.fee), service: x.service, leaf: x.leaf, leafIndex: x.leafIndex, decisionDigest: x.decisionDigest, userApproved: x.userApproved, blockTime: x.blockTime })),
+    receipts: receipts.map((x) => ({ explorer: x.explorer, clinic: x.clinic, clinicName: x.clinicName, amountUsd: fromUnits(x.amount), feeUsd: fromUnits(x.fee), leaf: x.leaf, leafIndex: x.leafIndex, decisionDigest: x.decisionDigest, userApproved: x.userApproved, ts: x.ts })),
   };
 });
 on("POST", "/api/sponsor/clinic", async (r) => ops.setClinicActive(String(r.body?.clinic), !!r.body?.active));
@@ -209,7 +211,7 @@ on("GET", "/api/sponsor/receipts", async (r) => {
   await syncSponsor().catch(() => undefined);
   const rows = await getStore().listReceipts(chain().sponsor.toBase58());
   if (r.query.format === "csv") return { __raw: receiptsCsv(rows), contentType: "text/csv", filename: "fallon-receipts.csv" };
-  return { count: rows.length, totals: { amountUsd: rows.reduce((a, x) => a + Number(fromUnits(x.amount)), 0), feeUsd: rows.reduce((a, x) => a + Number(fromUnits(x.fee)), 0) }, receipts: rows, note: "Money facts only: no health data, no Care Key or enrolment identity." };
+  return { count: rows.length, totals: { amountUsd: rows.reduce((a, x) => a + Number(fromUnits(x.amount)), 0), feeUsd: rows.reduce((a, x) => a + Number(fromUnits(x.fee)), 0) }, receipts: rows.map(publicReceipt), categories: serviceAggregates(rows), note: "Money facts only: no health data, no Care Key or enrolment identity. Care categories appear only in aggregates of 5 or more." };
 });
 on("GET", "/api/sponsor/notifications", async (r) => {
   await syncSponsor({ force: true }).catch(() => undefined);

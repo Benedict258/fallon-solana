@@ -1,0 +1,12 @@
+target
+keys
+.env
+.env.*
+!.env.example
+test-ledger
+.anchor
+programs
+app/dist
+app/node_modules
+node_modules
+*.log

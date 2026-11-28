@@ -56,8 +56,14 @@ let client: CarePoolClient | null = null;
 export function chain() {
   const env = serverEnv();
   conn ??= new Connection(env.rpc, "confirmed");
+  const fresh = !client;
   client ??= new CarePoolClient(conn, env.programId);
-  return { env, conn, client, sponsor: client.sponsorOf(env.sponsorAuthority.publicKey) };
+  const sponsor = client.sponsorOf(env.sponsorAuthority.publicKey);
+  if (fresh) {
+    client.clinicHints = Object.values(env.clinicKeys).map((kp) => client!.clinicOf(sponsor, kp.publicKey));
+    if (process.env.VERCEL) client.scanBudgetMs = 15_000;
+  }
+  return { env, conn, client, sponsor };
 }
 export const explorer = (sigOrAddr: string, kind: "tx" | "address" = "tx") =>
   `https://explorer.solana.com/${kind}/${sigOrAddr}?cluster=${serverEnv().cluster}`;

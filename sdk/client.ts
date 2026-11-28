@@ -264,27 +264,47 @@ export class CarePoolClient {
     const c = await this.program.account.clinic.fetchNullable(clinic);
     return c ? this.clinicView(clinic, c) : null;
   }
-  async listClinics(sponsor: PublicKey): Promise<ClinicView[]> {
-    const all = await this.program.account.clinic.all([{ memcmp: { offset: 8, bytes: sponsor.toBase58() } }]);
-    return all.map((x) => this.clinicView(x.publicKey, x.account));
+  /** Known clinic PDAs (from the server's directory). Used when getProgramAccounts is rate-limited. */
+  clinicHints: PublicKey[] = [];
+  private clinicsCache = new Map<string, { at: number; rows: ClinicView[] }>();
+  async listClinics(sponsor: PublicKey, o: { fresh?: boolean } = {}): Promise<ClinicView[]> {
+    const key = sponsor.toBase58();
+    const hit = this.clinicsCache.get(key);
+    if (!o.fresh && hit && Date.now() - hit.at < 15_000) return hit.rows;
+    let rows: ClinicView[];
+    try {
+      const all = await withRetry(() => this.program.account.clinic.all([{ memcmp: { offset: 8, bytes: key } }]), 2);
+      rows = all.map((x) => this.clinicView(x.publicKey, x.account));
+    } catch (e) {
+      // Public RPCs throttle getProgramAccounts hard; fall back to the known PDAs via getMultipleAccounts.
+      if (!this.clinicHints.length) throw e;
+      const accts = await withRetry(() => this.program.account.clinic.fetchMultiple(this.clinicHints), 3);
+      rows = accts.flatMap((a, i) => (a && (a as any).sponsor.toBase58() === key ? [this.clinicView(this.clinicHints[i], a)] : []));
+    }
+    this.clinicsCache.set(key, { at: Date.now(), rows });
+    return rows;
   }
 
   /** Decodes PaymentReceipt events from the program's recent transactions (the chain is the index). */
+  /** Max time one event scan may spend fetching transactions (serverless functions time out). */
+  scanBudgetMs = 20_000;
   private eventCache = new Map<string, { slot: number; blockTime: number | null; events: { name: string; data: any }[] }>();
   /** All care_pool events in transactions touching `address` (newest first). Cached by signature. */
   async listEvents(address: PublicKey, limit = 200) {
     const parser = new EventParser(this.programId, new BorshCoder(this.program.idl as any));
-    const sigs = (await this.connection.getSignaturesForAddress(address, { limit }, "confirmed")).filter((x) => !x.err);
+    const sigs = (await withRetry(() => this.connection.getSignaturesForAddress(address, { limit }, "confirmed"), 4)).filter((x) => !x.err);
     const todo = sigs.filter((x) => !this.eventCache.has(x.signature));
-    for (let i = 0; i < todo.length; i += 4) {
+    const deadline = Date.now() + this.scanBudgetMs;
+    for (let i = 0; i < todo.length && Date.now() < deadline; i += 4) {
       await Promise.all(todo.slice(i, i + 4).map(async ({ signature }) => {
-        for (let attempt = 0; ; attempt++) {
+        for (let attempt = 0; attempt <= 4 && Date.now() < deadline; attempt++) {
           try {
             const tx = await this.connection.getTransaction(signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
             if (tx) this.eventCache.set(signature, { slot: tx.slot, blockTime: tx.blockTime ?? null, events: tx.meta?.logMessages ? [...parser.parseLogs(tx.meta.logMessages)].map((e) => ({ name: e.name, data: e.data })) : [] });
             return;
-          } catch (e) { if (attempt >= 4) throw e; await new Promise((r) => setTimeout(r, 400 * 2 ** attempt)); }
+          } catch { await new Promise((r) => setTimeout(r, 400 * 2 ** attempt)); }
         }
+        // throttled: skip for now; the next scan picks it up (partial results beat a 500)
       }));
     }
     return sigs.filter((x) => this.eventCache.has(x.signature)).map((x) => ({ signature: x.signature, ...this.eventCache.get(x.signature)! }));
@@ -331,3 +351,9 @@ export class CarePoolClient {
 export interface AgentPolicyInput { perVisitCap: bigint; dailyCap: bigint; autoPayMax: bigint; categories: number; allowlist?: PublicKey[] }
 export interface SponsorPolicyInput { allowedServices: number; maxPerVisit: bigint; maxPerPeriod: bigint; maxVisitsPerPeriod: number; periodSecs: number; feeBps: number }
 export interface CarePolicyInput { policyNonce: bigint | number; perVisitCap: bigint; periodCap: bigint; autoPayThreshold: bigint; maxVisitsPerPeriod: number; consentBits: number }
+
+async function withRetry<T>(f: () => Promise<T>, tries = 3): Promise<T> {
+  for (let i = 0; ; i++) {
+    try { return await f(); } catch (e) { if (i + 1 >= tries) throw e; await new Promise((r) => setTimeout(r, 500 * 2 ** i)); }
+  }
+}
