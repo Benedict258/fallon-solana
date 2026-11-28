@@ -35,7 +35,7 @@ on("GET", "/api/config", async () => {
   const { env, client, sponsor } = chain();
   const cfg = await client.fetchConfig();
   return {
-    cluster: env.cluster, rpc: env.rpc, programId: client.programId.toBase58(), mint: client.mint.toBase58(),
+    cluster: env.cluster, rpc: /api\.devnet\.solana\.com|localhost|127\.0\.0\.1/.test(env.rpc) ? env.rpc : `${new URL(env.rpc).host} (dedicated RPC; key hidden)`, programId: client.programId.toBase58(), mint: client.mint.toBase58(),
     agent: env.agent.publicKey.toBase58(), feeTreasury: cfg?.feeTreasury ?? null, sponsor: sponsor.toBase58(), sponsorAuthority: env.sponsorAuthority.publicKey.toBase58(),
     intermediary: env.intermediary.publicKey.toBase58(), store: getStore().name, custody: "program-owned vault; no withdrawal (funds committed to care)", llm: env.groqKey ? "groq" : "template", firecrawl: !!env.firecrawlKey,
     pollarPublishableKey: env.pollarPublishableKey ?? null, demo: { inviteExample: ops.inviteCode(1) },
@@ -294,6 +294,12 @@ function match(pattern: string, path: string): Record<string, string> | null {
   }
   return p;
 }
+/** Never leak the RPC URL (it can carry an API key) in error messages. */
+function redact(m: string) {
+  const rpc = process.env.SOLANA_RPC;
+  let out = rpc ? m.split(rpc).join("<rpc>") : m;
+  return out.replace(/([?&](api[-_]?key|token)=)[^&\s"']+/gi, "$1<hidden>");
+}
 export async function handle(req: Req): Promise<Res> {
   for (const [m, pat, h] of routes) {
     if (m !== req.method) continue;
@@ -303,7 +309,7 @@ export async function handle(req: Req): Promise<Res> {
       await guard(m, pat, req.headers);
       return { status: 200, json: await h(req, params) };
     } catch (e: any) {
-      return { status: e?.status ?? 500, json: { error: String(e?.message ?? e), ...(e?.extra ?? {}), logs: e?.logs } };
+      return { status: e?.status ?? 500, json: { error: redact(String(e?.message ?? e)), ...(e?.extra ?? {}), logs: e?.logs } };
     }
   }
   return { status: 404, json: { error: "not found" } };

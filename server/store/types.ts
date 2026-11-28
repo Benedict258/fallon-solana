@@ -12,6 +12,12 @@ export interface RunRecord {
   txSig?: string;
   error?: string;
   steps: { tool: string; ms: number; ok: boolean; note?: string }[];
+  careCategory?: string;
+  amount?: string;
+  clinicAddress?: string;
+  slotStart?: number;
+  savingsVsMedianUsd?: number;
+  reservationExpiresAt?: number;
 }
 export interface ShareRecord {
   id: string;
@@ -96,4 +102,4 @@ export interface Store {
   getDoc<T>(kind: DocKind, id: string): Promise<T | null>;
   listDocs<T>(kind: DocKind): Promise<T[]>;
 }
-export type DocKind = "invite" | "clinic_application" | "clinic_rules" | "sponsor_profile" | "role";
+export type DocKind = "invite" | "clinic_application" | "clinic_rules" | "sponsor_profile" | "role" | "rating";

@@ -15,6 +15,12 @@ export interface DirectoryEntry {
   slotLeadHours?: number;
   womanClinician?: boolean;
   source: "seeded" | "firecrawl";
+  /** Sponsor-fundable care categories this clinic serves (menstrual_health, maternal_postnatal, contraception). */
+  careCategories?: string[];
+  /** Licence on file (SIMULATED verification in this demo). */
+  licence?: { number: string; issuer: string; country: string; expires: string };
+  /** Console-approved clinics: unix time of approval (probation starts here). Seeded clinics are established. */
+  approvedAt?: number;
   sourceUrl?: string;
 }
 

@@ -4,38 +4,142 @@
     {
       "id": "demo-clinic-a",
       "name": "Demo Clinic A (simulated)",
-      "city": "Minna", "country": "NG", "lat": 9.6139, "lng": 6.5569,
-      "languages": ["en", "ha"],
-      "services": ["consultation", "diagnostics", "follow_up"],
-      "listPrices": { "consultation": [8, 12], "diagnostics": [20, 30], "follow_up": [5, 8] },
-      "basePrice": { "consultation": 10, "diagnostics": 24, "follow_up": 6 },
+      "city": "Minna",
+      "country": "NG",
+      "lat": 9.6139,
+      "lng": 6.5569,
+      "languages": [
+        "en",
+        "ha"
+      ],
+      "services": [
+        "consultation",
+        "diagnostics",
+        "follow_up"
+      ],
+      "listPrices": {
+        "consultation": [
+          8,
+          12
+        ],
+        "diagnostics": [
+          20,
+          30
+        ],
+        "follow_up": [
+          5,
+          8
+        ]
+      },
+      "basePrice": {
+        "consultation": 10,
+        "diagnostics": 24,
+        "follow_up": 6
+      },
       "slotLeadHours": 30,
       "womanClinician": true,
-      "source": "seeded"
+      "source": "seeded",
+      "careCategories": [
+        "menstrual_health",
+        "maternal_postnatal",
+        "contraception"
+      ],
+      "licence": {
+        "number": "NG-MDCN-DEMO-0001",
+        "issuer": "Demo licensing body (simulated)",
+        "country": "NG",
+        "expires": "2027-12-31"
+      }
     },
     {
       "id": "demo-clinic-b",
       "name": "Demo Clinic B (simulated)",
-      "city": "Minna", "country": "NG", "lat": 9.5836, "lng": 6.5463,
-      "languages": ["en", "yo"],
-      "services": ["consultation", "diagnostics"],
-      "listPrices": { "consultation": [6, 10], "diagnostics": [18, 26] },
-      "basePrice": { "consultation": 8, "diagnostics": 22 },
+      "city": "Minna",
+      "country": "NG",
+      "lat": 9.5836,
+      "lng": 6.5463,
+      "languages": [
+        "en",
+        "yo"
+      ],
+      "services": [
+        "consultation",
+        "diagnostics"
+      ],
+      "listPrices": {
+        "consultation": [
+          6,
+          10
+        ],
+        "diagnostics": [
+          18,
+          26
+        ]
+      },
+      "basePrice": {
+        "consultation": 8,
+        "diagnostics": 22
+      },
       "slotLeadHours": 72,
       "womanClinician": false,
-      "source": "seeded"
+      "source": "seeded",
+      "careCategories": [
+        "menstrual_health",
+        "contraception"
+      ],
+      "licence": {
+        "number": "NG-MDCN-DEMO-0002",
+        "issuer": "Demo licensing body (simulated)",
+        "country": "NG",
+        "expires": "2027-12-31"
+      }
     },
     {
       "id": "demo-clinic-c",
       "name": "Demo Clinic C (simulated)",
-      "city": "Minna", "country": "NG", "lat": 9.6500, "lng": 6.4700,
-      "languages": ["en"],
-      "services": ["consultation", "follow_up"],
-      "listPrices": { "consultation": [10, 15], "follow_up": [6, 9] },
-      "basePrice": { "consultation": 12, "follow_up": 7 },
+      "city": "Minna",
+      "country": "NG",
+      "lat": 9.65,
+      "lng": 6.47,
+      "languages": [
+        "en"
+      ],
+      "services": [
+        "consultation",
+        "follow_up"
+      ],
+      "listPrices": {
+        "consultation": [
+          10,
+          15
+        ],
+        "follow_up": [
+          6,
+          9
+        ]
+      },
+      "basePrice": {
+        "consultation": 12,
+        "follow_up": 7
+      },
       "slotLeadHours": 6,
       "womanClinician": true,
-      "source": "seeded"
+      "source": "seeded",
+      "careCategories": [
+        "menstrual_health",
+        "maternal_postnatal"
+      ],
+      "licence": {
+        "number": "NG-MDCN-DEMO-0003",
+        "issuer": "Demo licensing body (simulated)",
+        "country": "NG",
+        "expires": "2027-12-31"
+      }
     }
-  ]
+  ],
+  "categoryBudgetsUsd": {
+    "menstrual_health": 2000,
+    "maternal_postnatal": 2000,
+    "contraception": 1000
+  }
 }

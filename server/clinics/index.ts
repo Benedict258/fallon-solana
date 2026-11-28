@@ -25,7 +25,7 @@ class ConsoleAwareSource implements ClinicSource {
     const apps = (await store.listDocs<any>("clinic_application").catch(() => [])).filter((a) => a.status === "approved");
     const extra: DirectoryEntry[] = apps.map((a) => {
       if (!env.clinicKeys[a.id]) env.clinicKeys[a.id] = Keypair.fromSecretKey(Buffer.from(a.quoteSecret, "base64")); // simulated clinic key (demo)
-      return { id: a.id, name: a.name, city: a.city, country: a.country, lat: a.lat ?? DEFAULT_LAT, lng: a.lng ?? DEFAULT_LNG, languages: a.languages, services: a.services, listPrices: a.listPrices ?? {}, source: "seeded" as const, sourceUrl: a.sourceUrl };
+      return { id: a.id, name: a.name, city: a.city, country: a.country, lat: a.lat ?? DEFAULT_LAT, lng: a.lng ?? DEFAULT_LNG, languages: a.languages, services: a.services, listPrices: a.listPrices ?? {}, source: "seeded" as const, sourceUrl: a.sourceUrl, careCategories: a.careCategories ?? ["menstrual_health"], licence: a.licence, approvedAt: a.approvedAt };
     });
     const all = [...(await this.seeded.list()), ...extra];
     const out: DirectoryEntry[] = [];
