@@ -85,7 +85,7 @@ All of this runs before the agent reserves or pays. The program's on-chain check
 - **Care Key:** an Ed25519 key that stays on her device. The sponsor's enrolment record holds only this key and a salted invite commitment, with no name or email. She never needs SOL: the agent relays her signed transactions as fee payer.
 - **Health data stays on device.** Cycle logs run through local rules. Only flags (and the fields she picks) are encrypted to the chosen clinic (NaCl secretbox with a per-share key, sealed to the clinic's X25519 box key). The decryption key is released to the clinic **after** the on-chain payment and can be revoked.
 - **Sponsor view:** aggregates are hidden under k = 5. Receipts carry no identity.
-- **Pollar login** (email or Google) is optional and only for the app session. Pollar managed wallets cannot sign custom program transactions, so approvals always use the Care Key.
+- **Pollar (sponsors):** at `/sponsor/pollar` a sponsor signs in with email or Google and Pollar creates a Pollar-managed Solana wallet (Pollar test mode = devnet). The wallet signs a test-USDC transfer to the Fallon intake with Pollar's `sendPayment` (Pollar pays the fee). The server (`server/pollar.ts`) reads that transaction from devnet, checks mint, destination and amount, and forwards exactly that amount into the program-owned vault with `care_pool.fund` plus a memo naming the Pollar transaction. Each Pollar transaction settles once. Pollar-managed Solana wallets can only sign transfers, not custom program instructions, so this is two transactions, and women's approvals always use the Care Key. No fiat ramp is offered.
 
 ## 6. Implemented vs simulated
 
@@ -105,7 +105,7 @@ All of this runs before the agent reserves or pays. The program's on-chain check
 | Agent tool micropayments | **Real devnet transfers** to our own tool-provider wallet. **Not x402**, no third-party provider is paid |
 | Email digest | **Stub** (`sent: false`) |
 | Supabase Realtime | `sponsor_notifications` is added to the `supabase_realtime` publication by `supabase/schema.sql` (applied by hand in the SQL editor; there is no DB password here) |
-| Pollar login | Wired in the UI. Its config fetch is blocked by CORS from localhost (the app origin must be allow-listed in the Pollar dashboard). **Not verified end-to-end** |
+| Pollar sponsor gift | **Implemented, verified on devnet** (28 Nov 2026): email sign-in, Pollar Solana wallet `3tQD…EA5k`, Pollar-signed transfer [`4MdE75Es…`](https://explorer.solana.com/tx/4MdE75EsMQdg8rqSU4wemEBjxb2zR1yC3p6LVNpYeAKEbqAhdH9q9E5GyexwzoTA8kY86tewijtt6pE8oQPWEYV3?cluster=devnet), forwarded with `care_pool.fund` [`2HiJqojz…`](https://explorer.solana.com/tx/2HiJqojzXfzoVHgRxmCySeycryJXqbVacNXGWXcVomM1j9PUrSzsEUPwMtMtbQFGmT1o17s73f6EG3B3kq5QrAfD?cluster=devnet). The intake is the server-held demo sponsor key (devnet) |
 | Visits per member per quarter (sponsor rule) | **On-chain** (`AgentPolicy.max_visits_per_quarter` + `QuarterVisits` counter PDA, checked in `reserve_quote` and `pay_clinic`). Her own enrolment cap (`max_visits_per_period`) also applies |
 | Console records (invites, clinic applications, quote rules, sponsor profile, roles) | **Implemented** in the store (`console_docs` table for Supabase). With the memory store they reset when a serverless instance restarts |
 | Self-registered clinics | Registered on-chain by the sponsor's approval. Their quote key is **generated and held by the server (simulated clinic)** |

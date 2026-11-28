@@ -22,6 +22,7 @@ import { treasury } from "./agent/treasury";
 import { runAudit } from "./agent/audit";
 import { opsStatus, payForTool } from "./agent/opsbudget";
 import * as ops from "./ops";
+import * as pollar from "./pollar";
 
 export interface Req { method: string; path: string; query: Record<string, string>; body: any; headers?: Record<string, string | undefined> }
 export interface Res { status: number; json: unknown }
@@ -40,7 +41,7 @@ on("GET", "/api/config", async () => {
     cluster: env.cluster, rpc: /api\.devnet\.solana\.com|localhost|127\.0\.0\.1/.test(env.rpc) ? env.rpc : `${new URL(env.rpc).host} (dedicated RPC; key hidden)`, programId: client.programId.toBase58(), mint: client.mint.toBase58(),
     agent: env.agent.publicKey.toBase58(), feeTreasury: cfg?.feeTreasury ?? null, sponsor: sponsor.toBase58(), sponsorAuthority: env.sponsorAuthority.publicKey.toBase58(),
     intermediary: env.intermediary.publicKey.toBase58(), store: st.backend === "supabase" ? "supabase" : getStore().name, custody: "program-owned vault; no withdrawal (funds committed to care)", llm: env.groqKey ? "groq" : "template", firecrawl: !!env.firecrawlKey,
-    pollarPublishableKey: env.pollarPublishableKey ?? null, demo: { inviteExample: ops.inviteCode(1) },
+    pollarPublishableKey: pollar.publishableKey(), demo: { inviteExample: ops.inviteCode(1) },
   };
 });
 on("GET", "/api/health", async () => {
@@ -206,6 +207,11 @@ on("GET", "/api/sponsor", async () => {
 });
 on("POST", "/api/sponsor/clinic", async (r) => ops.setClinicActive(String(r.body?.clinic), !!r.body?.active));
 on("POST", "/api/sponsor/pause", async (r) => ops.setPaused(!!r.body?.paused));
+// ───────── Pollar sponsor path (devnet): Pollar wallet -> intake -> care_pool.fund ─────────
+on("GET", "/api/pollar", async () => pollar.pollarInfo());
+on("GET", "/api/pollar/wallet/:addr", async (_r, p) => pollar.walletStatus(p.addr));
+on("POST", "/api/pollar/faucet", async (r) => pollar.faucet(r.body?.wallet));
+on("POST", "/api/pollar/settle", async (r) => pollar.settle(r.body?.signature));
 on("POST", "/api/demo/topup", async (r) => {
   const usd = Number(r.body?.amountUsd ?? 25);
   if (!(usd >= 1 && usd <= 100)) throw bad("amountUsd must be 1–100 for the public demo top-up");

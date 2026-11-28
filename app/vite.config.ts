@@ -14,7 +14,9 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
+          if (id.includes("vite/preload-helper") || id.includes("commonjsHelpers")) return "react"; // keep shared helpers out of lazy chunks
           if (!id.includes("node_modules")) return;
+          if (/@pollar|@simplewebauthn|[\\/]qr\.js[\\/]/.test(id)) return "pollar";
           if (/[\\/](buffer|base64-js|ieee754)[\\/]/.test(id)) return "buffer";
           if (/@solana|bn\.js|bs58|borsh|tweetnacl|@noble|superstruct|rpc-websockets|jayson|eventemitter3/.test(id)) return "solana";
           if (id.includes("@supabase")) return "supabase";

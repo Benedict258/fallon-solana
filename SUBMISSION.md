@@ -27,13 +27,13 @@ Anchor program with PDAs for config, sponsor, vault, enrolment, clinic, reservat
 - A 26-step end-to-end script passes on a local validator and on **devnet** ([docs/e2e-devnet.log](docs/e2e-devnet.log), with explorer links).
 
 ## Honest scope
-Simulated: the clinics and their quote signing, clinic verification (attestation fields), test-USDC, the server-held demo sponsor key, the email digest (stub), and tool micropayments to our own provider wallet (not x402). Supabase is wired but not connected; the demo uses a memory store. Pollar login is wired but not verified end-to-end. The program is upgradeable by `CHU2XkUHNDVNeQDUWAkLvsW9SGYLJCycLqNiW2pi5rZq`, so "non-withdrawable" holds for the current code. We will move the authority to a multisig or make the program immutable before any real funds. Not a diagnostic tool.
+Simulated: the clinics and their quote signing, clinic verification (attestation fields), test-USDC, the server-held demo sponsor key, the email digest (stub), and tool micropayments to our own provider wallet (not x402). Supabase is connected (receipts, notifications, console records; Realtime notifications). Pollar is live on devnet: a sponsor signs in with email or Google, the Pollar wallet signs a test-USDC gift, and the server forwards it into the pool with `care_pool.fund` (the intake is the server-held demo sponsor key). The program is upgradeable by `CHU2XkUHNDVNeQDUWAkLvsW9SGYLJCycLqNiW2pi5rZq`, so "non-withdrawable" holds for the current code. We will move the authority to a multisig or make the program immutable before any real funds. Not a diagnostic tool.
 
 ## Business model
 A protocol fee on each clinic payment, capped on-chain at 5% (2% in the demo). Sponsors pay for runway visibility, audit and receipts. Members pay nothing and need no crypto.
 
 ## Tracks / sponsor tools (confirm the rules before submitting)
-Solana (program and agent payments) · Pollar (login) · Firecrawl (price-list extraction plus price guard) · Supabase (schema, RLS and Realtime notifications; not connected in the demo).
+Solana (program and agent payments) · Pollar (sponsor sign-in, embedded Solana wallet and Pollar-signed gifts into the pool) · Firecrawl (price-list extraction plus price guard) · Supabase (schema, RLS and Realtime notifications).
 
 ## Team
 _<names / handles>_

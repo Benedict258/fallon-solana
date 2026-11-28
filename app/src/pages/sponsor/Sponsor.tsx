@@ -1,5 +1,5 @@
 /** Sponsor console (SP-xx): money facts only, k-gated, live notifications, Top up and Pause only. No withdraw anywhere. */
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { NavLink, Route, Routes, Link } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
@@ -77,7 +77,7 @@ function Shell({ children }: { children: ReactNode }) {
       <header className="app-top sp-head">
         <Wordmark />
         <nav className="sp-nav row" aria-label="Sponsor" style={{ gap: 2 }}>
-          <NavLink end to="/sponsor">Overview</NavLink><NavLink to="/sponsor/receipts">Receipts</NavLink><NavLink to="/sponsor/clinics">Clinics</NavLink><NavLink to="/sponsor/impact">Impact</NavLink>
+          <NavLink end to="/sponsor">Overview</NavLink><NavLink to="/sponsor/receipts">Receipts</NavLink><NavLink to="/sponsor/clinics">Clinics</NavLink><NavLink to="/sponsor/impact">Impact</NavLink><NavLink to="/sponsor/pollar">Pollar</NavLink>
         </nav>
         <div className="row"><DemoBadge>Devnet · Demo</DemoBadge><PresenterKeyButton /></div>
       </header>
@@ -150,6 +150,7 @@ function Dashboard() {
         <div className="row" style={{ margin: "14px 0", gap: 8 }}>{[10, 25, 50, 100].map((a) => <button key={a} className="chip" aria-pressed={amt === a} onClick={() => setAmt(a)}>{usd(a, 0)}</button>)}</div>
         <ErrorNote error={aerr} />
         <div className="row"><Btn busy={busy === "top"} onClick={topUp}>Top up {usd(amt, 0)}</Btn><DemoBadge>Devnet demo top-up</DemoBadge></div>
+        <p className="small muted" style={{ marginTop: 14 }}>Or give from your own wallet: <Link to="/sponsor/pollar">sign in with Pollar (email or Google) and give</Link>.</p>
       </Sheet>
     </Shell>
   );
@@ -263,6 +264,7 @@ function Impact() {
   );
 }
 
+const PollarGive = lazy(() => import("./PollarGive"));
 export default function Sponsor() {
-  return <Routes><Route index element={<Dashboard />} /><Route path="receipts" element={<Receipts />} /><Route path="clinics" element={<Clinics />} /><Route path="impact" element={<Impact />} /></Routes>;
+  return <Routes><Route index element={<Dashboard />} /><Route path="receipts" element={<Receipts />} /><Route path="clinics" element={<Clinics />} /><Route path="impact" element={<Impact />} /><Route path="pollar" element={<Shell><Suspense fallback={<Spinner />}><PollarGive /></Suspense></Shell>} /></Routes>;
 }

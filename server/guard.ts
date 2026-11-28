@@ -46,6 +46,9 @@ export const RULES: Record<string, Rule> = {
   "POST /api/sponsor/care-limits": { cls: "admin", perIpPerHour: 10, spends: true, admin: true },
   // Public demo top-up (no admin token): small, capped, rate-limited; adds test-USDC to the pool (funds committed to care).
   "POST /api/demo/topup": { cls: "demo_topup", perIpPerHour: 6, dailyCapEnv: "FALLON_DAILY_DEMO_TOPUP_CAP", dailyCapDefault: 40, spends: true },
+  // Pollar sponsor path: devnet faucet into a Pollar wallet, and settling a Pollar-signed gift into the pool.
+  "POST /api/pollar/faucet": { cls: "pollar_faucet", perIpPerHour: 6, dailyCapEnv: "FALLON_DAILY_POLLAR_FAUCET_CAP", dailyCapDefault: 60, spends: true },
+  "POST /api/pollar/settle": { cls: "pollar_settle", perIpPerHour: 20, spends: true },
   "POST /api/demo/treasury/sign-topup": { cls: "admin", perIpPerHour: 10, spends: true, admin: true },
   "POST /api/demo/heal": { cls: "admin", perIpPerHour: 10, spends: true, admin: true },
 };
