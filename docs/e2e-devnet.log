@@ -1,0 +1,49 @@
+# Fallon e2e on DEVNET — 2026-11-28 09:51 WAT (Africa/Lagos)
+# program 4djmQv592wKWandFK9RVigg43yo8h1MBQn3dTMPDdo2A upgraded in place (care limits v2), RPC: dedicated (URL withheld)
+
+> e2e
+> tsx scripts/e2e.ts
+
+  seed: cluster=devnet program=4djmQv592wKWandFK9RVigg43yo8h1MBQn3dTMPDdo2A agent=BZV4z6HkaoiN2oY2Ce7BY5KLoA4GDN9rx1iWQNvP5f8z
+  seed: ready: sponsor=7RCvyAfmmy35cbShA25snJv7Rq3Cxj8qbXMcmDx1Mmux budget=25940 USDC clinics=5
+  ✔ 1. config  {"cluster":"devnet","programId":"4djmQv592wKWandFK9RVigg43yo8h1MBQn3dTMPDdo2A","store":"memory (supabase schema not applied yet)","llm":"groq","custody":"program-owned vault; no withdrawal (funds committed to care)"}
+  ✔ 2. clinic directory joined with on-chain registry  ["demo-clinic-a","demo-clinic-b","demo-clinic-c"]
+  ✔ 3. enrolled Care Key via invite  B4zwbL3GFLrW7eEDJzW8aPLMEDtDJbXZuDu1yXoBUSuu
+  ✔ 4. bad invite code rejected
+  ✔ 5. policy signed by her Care Key and relayed (she holds no SOL)  {"perVisitCap":"30000000","autoPayThreshold":"10000000"}
+  ✔ 6. rules engine flag (on device)  {"code":"long_cycles","cycles":[48,46,46]}
+  ✔ 7. agent ranked signed quotes and reserved the amount  {"shortlist":["demo-clinic-b:$8:0.305","demo-clinic-a:$10:0.323","demo-clinic-c:$12:0.8"],"steps":["read_policy","list_clinics","request_quotes","verify_quote","price_check","rank_quotes","quote_shopping","reserve_quote","explain"]}
+  ✔ 8. sponsor dashboard shows the hold  {"mode":"vault","vaultUsd":25940,"reservedUsd":8,"availableUsd":25932,"note":"Program-owned vault. Funds are committed to care and cannot be withdrawn; reserved amounts are held per visit and return to available on expiry or decline."}
+  ✔ 9. quote shopping vs median  {"chosenUsd":8,"medianUsd":10,"savingsVsMedianUsd":2,"priceGuard":[{"clinic":"demo-clinic-b","status":"ok"},{"clinic":"demo-clinic-a","status":"ok"},{"clinic":"demo-clinic-c","status":"ok"}]}
+  ✔ 10. policy wallet (on-chain AgentPolicy)  {"perVisitCap":"40000000","dailyCap":"300000000","autoPayMax":"10000000","allowlist":5}
+  ✔ 11. approved with one Care-Key signature; clinic paid on chain  https://explorer.solana.com/tx/2LaPfABZPSKTphdm8iLKVjkPmQuMXs8cwPhkBVGRY7EvKc2y4PgHMUY3Yrdp8STUXZ5SHCyCKRP749S6WMgUAG9Y?cluster=devnet
+  ✔ 12. reservation consumed  {"reservedUsd":0,"paidUsd":82,"feesUsd":1.64}
+  ✔ 13. clinic key released after payment; only scoped fields readable  ["cycleLengths","flags"]
+  ✔ 14. Merkle receipt proof verifies against on-chain root  {"index":10,"root":"e207de493e0fb73c…"}
+  ✔ 15. auto-pay within her threshold (reserve+pay atomically)  https://explorer.solana.com/tx/4AeVvn8GwbJBeuYvwYZ8ArzwHw9h3kme1XPd7Jww3tMU2byhSLyfLLi3sAU1LDTLjcWk5DcfTma3Wn6iJoWYeVFH?cluster=devnet
+  ✔ 16. she declined; reservation released  https://explorer.solana.com/tx/3D165Mzy49B2CqVQ2sfFZGs1RNHwvr5o2NLsJAZLfWFcMTfuYh9vbrmHmTgLfD5Pxtwi6NRUBCeWHGmuHG6qERyC?cluster=devnet
+  ✔ 17. emergency flag: agent refuses to transact and points to urgent care
+  ✔ 18. audit agent: duplicate flagged, pause_clinic called  {"findings":["duplicate","duplicate","duplicate","duplicate","unreconciled","unreconciled","unreconciled","unreconciled","unreconciled","unreconciled","unreconciled","unreconciled","unreconciled","unreconciled","new_member_spike","new_member_spike"],"action":"https://explorer.solana.com/tx/3ahvU6Xk21twyYqrtmKfKbdpKX8rJgbRKMiNEzkAGMVWLDFK6AeiZMNS2cUi1o69WojGvEUCo1711VBJ5j4pyF9s?cluster=devnet"}
+  ✔ 19. sponsor reviewed and re-activated the clinic (only the sponsor can)
+  ✔ 20. treasury agent  {"availableUsd":25918,"burnPerDayUsd":96,"runwayDays":270,"alerts":["low_balance"],"draftTopUpUsd":27962}
+  ✔ 21. sponsor signed the top-up draft (demo key); funds committed to care  https://explorer.solana.com/tx/4w8Wpt25SjaUDaZmLkkqkiguNJYrKd3RYpqusi4u8UV5q9NEo612vLYuUt3HUwV8d9VdQjTZKJetrvkFF8UzjzdN?cluster=devnet
+  ✔ 22. sponsor receipts  {"count":13,"first":{"amount":"8000000","fee":"160000","leafIndex":12,"ts":1795855834}}
+  ✔ 23. CSV export for audit  ts_iso,signature,clinic,clinic_name,amount_usdc,fee_usdc,net_usdc,fee_bps,user_approved,leaf_index,leaf,receipts_root,decision_digest,explorer
+  ✔ 24. sponsor notifications  ["pool_funded","low_balance","audit_flag","clinic_paused","payment","reservation_released","quote_reserved","agent_policy_set","pool_paused"]
+  ✔ 25. email digest (stub, not sent)  Fallon care pool: 50 updates in the last 24h
+  ✔ 26. agent ops budget micro-payments (devnet test-USDC, not x402)  {"wallet":"6yQZJkpmRqwz87xZBmutaVhJJYJ23PG2DwVHqB54UyLj","spentTodayUsd":0.02,"last":"https://explorer.solana.com/tx/3KR3qtYHn1HkzSTTq1MkJXuiTU9sxFCzoZ1tNrkhs71iNxnAJ4UgvGd3AkcmYKirZEVaBV5K9B4nK9eYSPoeFkMp?cluster=devnet"}
+  ✔ 27. human invite codes: redeem (case/space-insensitive), single use, revoke, checksum, demo card  {"code":"RVB-XU9U-32","enrollment":"5sgtRkfe3gf1GUMkXY26FDPodZNi8YNxpwnvM6HffUbZ"}
+  ✔ 28. partner cohort stats are k-gated  {"invites":{"issued":"<5","redeemed":"<5","revoked":"<5"},"enrolments":{"total":13,"active":7},"visitsPaid":13}
+  ✔ 29. her receipts and data shares  {"receipts":3,"shares":[{"fields":["cycleLengths","flags"],"active":true}]}
+  ✔ 30. care category only in aggregates of 5+  {"kThreshold":5,"byService":[{"service":"consultation","count":9,"amountUsd":72}],"otherCategories":{"count":"<5","amountUsd":null,"note":"categories with fewer than 5 payments are merged"}}
+  ✔ 31. impact report with period filter (k-gated)  {"last24h":{"visitsPaid":13,"paidUsd":96},"jan2020":"<5"}
+  ✔ 32. sponsor rule: visits per member per quarter blocks the agent  quarterly visit limit reached (3/1 this quarter, sponsor rule, on-chain)
+  ✔ 33. clinic onboarding: licence check (simulated), quote rules, approval, probation (no auto-pay)  {"clinic":"9uu5B9PDcgN5hw8URgiyd7qyCEPYMuA2aaDHZx579dPf","register":"https://explorer.solana.com/tx/3y6o5fN7UvkkX8rUWBSANvUhTMdjunhnW6XFmYmCpr964Hpd8kPmsYSgV41CRQgjLwBsFuJ3fKeQTqtpnotRwt15?cluster=devnet","quotedUsd":7,"decision":"needs_approval"}
+  ✔ 34. role lookup at sign-in  ["clinic","sponsor","partner","member"]
+  ✔ 35. maternal red-flag rules: emergency -> urgent care, infection -> see a clinician, contraception routed  {"emergency":["maternal_emergency_heavy_bleeding"],"soon":["maternal_infection_signs"]}
+  ✔ 36. sponsor-chosen categories: maternal visits only at maternal clinics; unfunded and exhausted budgets block  ["menstrual_health:2000","maternal_postnatal:2000","contraception:1000"]
+  ✔ 37. rating: one per visit, Care-Key signed, stored without identity; public average hidden under 5  {"clinic":"FduEuCN9go1s2JG5BRFLAYqfVeJcpYSHhkiNjCa6Szka"}
+  ✔ 38. audit: low rating paused the clinic, new visits rerouted, sponsor notified (funds stay in pool); new-member spike flagged  {"paused":"https://explorer.solana.com/tx/5zJgtvsnLGii9e4Yi9Su6bWeLEySREov2ECaEewcvxEAnokDr6ijydddB92La2kjZZHhwZbvN75pn6VssicKJHgG?cluster=devnet","reroutedTo":"sunrise-family-clinic-db7c"}
+  ✔ 39. impact metrics (k-gated), quarterly CSV export, public receipt verify link  {"verify":"https://fallon-solana.vercel.app/api/receipts/{signature}/verify","quarter":"quarter,2026-Q4"}
+
+E2E PASSED (39 steps) on devnet
