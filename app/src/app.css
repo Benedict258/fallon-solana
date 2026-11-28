@@ -85,3 +85,8 @@
   .phone { border-width: 6px; border-radius: 32px; height: 720px; }
 }
 .chip { white-space: nowrap; }
+@media (max-width: 760px) {
+  .app-top { padding: 10px 14px; }
+  .app-top .wordmark { font-size: 26px; }
+  .sp-head .sp-nav a { padding: 6px 12px; font-size: 13px; }
+}

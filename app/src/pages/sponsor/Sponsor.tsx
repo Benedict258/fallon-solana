@@ -58,7 +58,7 @@ function PresenterKeyButton() {
   const has = !!presenterKey.get();
   return (
     <>
-      <button className="chip" onClick={() => setOpen(true)} title="Presenter key for admin demo actions"><KeyRound size={14} />{has ? "Presenter key set" : "Presenter key"}</button>
+      <button className="chip" onClick={() => setOpen(true)} title="Presenter key for admin demo actions" aria-label="Presenter key"><KeyRound size={14} /><span className="hide-sm">{has ? "Presenter key set" : "Presenter key"}</span></button>
       <Sheet open={open} onClose={() => setOpen(false)} title="Presenter key">
         <p className="small muted">Only needed to pause or resume the pool during a live demo. It stays in this browser tab and is sent only to this site. It is never part of the app.</p>
         <input type="password" autoComplete="off" className="code-input" style={{ fontSize: 16, letterSpacing: 0, textTransform: "none", marginTop: 12 }} value={v} onChange={(e) => setV(e.target.value)} placeholder="Paste presenter key" />

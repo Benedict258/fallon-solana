@@ -10,12 +10,12 @@ import { Buffer } from "buffer";
 import { PublicKey, Transaction } from "@solana/web3.js";
 import { signApproval, receiptCommitment, randomSalt, type SignedQuote, type ShareScope } from "../../../sdk/quote";
 import { encryptForClinic } from "../../../sdk/share";
-import { summarize, type PeriodEntry } from "../../../sdk/rules";
+import { summarize, type PeriodEntry, type SymptomEntry } from "../../../sdk/rules";
 import { get, post } from "./api";
 
 export interface Limits { perVisit: number; autoPay: number; visits: number }
 export interface PaidVisit { signature: string; clinic: string; clinicName: string; priceUsd: number; slotStart: number; paidAt: number; nonce: string; shareFields: string[]; shareUntil: number; autoPaid: boolean; rating?: number }
-export interface ZState { careKey?: number[]; enrollment?: string; programme?: string; limits?: Limits; limitsSaved?: boolean; periods: PeriodEntry[]; visits: PaidVisit[]; run?: any; firstName: string }
+export interface ZState { careKey?: number[]; enrollment?: string; programme?: string; limits?: Limits; limitsSaved?: boolean; periods: PeriodEntry[]; symptoms?: SymptomEntry[]; visits: PaidVisit[]; run?: any; firstName: string }
 
 const iso = (daysAgo: number) => new Date(Date.now() - daysAgo * 864e5).toISOString().slice(0, 10);
 /** Sample log: period started today; cycles of 41, 44 and 39 days (brief W-04/W-05). */
@@ -48,7 +48,7 @@ export function ZaraProvider({ ns = "app", children }: { ns?: string; children: 
     return Uint8Array.from(k);
   };
   const careKeyPub = s.careKey ? new PublicKey(Uint8Array.from(s.careKey).slice(32)).toBase58() : null;
-  const summary = useMemo(() => summarize(s.periods, []), [s.periods]);
+  const summary = useMemo(() => summarize(s.periods, s.symptoms ?? []), [s.periods, s.symptoms]);
 
   const relay = async (secret: Uint8Array, body: any) => {
     const { transaction } = await post("/api/relay/build", body);
@@ -77,12 +77,14 @@ export function ZaraProvider({ ns = "app", children }: { ns?: string; children: 
       set({ limits: l, limitsSaved: true });
     },
     async findCare(prefs) {
-      const flag = summary.flags.find((f) => f.code !== "emergency") ?? summary.flags[0];
+      const flag = summary.flags[0];
       if (!flag) throw new Error("No pattern to act on yet.");
-      const run = await post("/api/agent/run", { enrollment: s.enrollment, flag: { ruleId: flag.code, label: flag.label, severity: "routine" }, preferences: prefs });
+      // autoExecute: if the amount is within HER auto-pay limit (and the sponsor's), the program pays without a tap.
+      const run = await post("/api/agent/run", { enrollment: s.enrollment, flag: { ruleId: flag.code, label: flag.label, severity: flag.code === "emergency" ? "emergency" : "routine" }, preferences: prefs, autoExecute: true });
       if (run.paid?.signature && run.chosen) {
         const c = run.chosen;
         const v: PaidVisit = { signature: run.paid.signature, clinic: c.quote.clinic, clinicName: c.clinic.name, priceUsd: Number(c.priceUsd), slotStart: c.slotStart, paidAt: Math.floor(Date.now() / 1000), nonce: String(c.quote.nonce), shareFields: [], shareUntil: 0, autoPaid: true };
+        if (run.paid.receiptSalt && careKeyPub) localStorage.setItem(`fallon.receipt.${c.quote.nonce}.${careKeyPub}`, JSON.stringify({ salt: run.paid.receiptSalt }));
         set({ run: undefined, visits: [v, ...s.visits] });
       } else set({ run });
       return run;

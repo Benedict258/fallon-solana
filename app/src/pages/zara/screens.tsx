@@ -108,10 +108,10 @@ export function HomeScreen({ go }: { go: Go }) {
         <CalendarDays size={40} style={{ color: "var(--primary)", opacity: 0.6 }} />
       </div>
       {flag && (
-        <motion.button whileHover={{ y: -2 }} onClick={() => go("pattern")} className="card" style={{ textAlign: "left", borderColor: "var(--primary)", cursor: "pointer" }}>
-          <div className="between"><span className="pill"><Sparkles size={13} /> Pattern noticed</span><span className="tiny muted">Decided by rules, not AI</span></div>
+        <motion.button whileHover={{ y: -2 }} onClick={() => go("pattern")} className="card" style={{ textAlign: "left", borderColor: flag.code === "emergency" ? "var(--destructive)" : "var(--primary)", background: flag.code === "emergency" ? "var(--error-tint)" : undefined, cursor: "pointer" }}>
+          <div className="between">{flag.code === "emergency" ? <span className="pill pill-err">Get help now</span> : <span className="pill"><Sparkles size={13} /> Pattern noticed</span>}<span className="tiny muted">Decided by rules, not AI</span></div>
           <h3 style={{ marginTop: 10 }}>{flag.label}</h3>
-          <p className="small muted" style={{ marginTop: 4 }}>Tap to see what it means and your care options.</p>
+          <p className="small muted" style={{ marginTop: 4 }}>{flag.code === "emergency" ? "Tap for what to do now." : "Tap to see what it means and your care options."}</p>
         </motion.button>
       )}
       {unrated && (
@@ -143,6 +143,12 @@ export function LogScreen({ go }: { go: Go }) {
   const today = new Date().toISOString().slice(0, 10);
   const startedToday = z.s.periods.some((p) => p.start === today);
   const days = useMemo(() => { const d = new Date(); d.setDate(1); const first = d.getDay(); const n = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(); return { first, n, y: d.getFullYear(), m: d.getMonth() }; }, []);
+  const todaySyms = (z.s.symptoms ?? []).find((x) => x.date === today)?.symptoms ?? [];
+  const setSym = (k: string, on: boolean) => {
+    const rest = (z.s.symptoms ?? []).filter((x) => x.date !== today);
+    const next = on ? [...todaySyms, k] : todaySyms.filter((x) => x !== k);
+    z.set({ symptoms: next.length ? [...rest, { date: today, symptoms: next }] : rest });
+  };
   const isPeriod = (iso: string) => z.s.periods.some((p) => iso >= p.start && iso <= (p.end ?? new Date(new Date(p.start).getTime() + 4 * 864e5).toISOString().slice(0, 10)));
   return (
     <Screen eyebrow="Log" title="Your cycle log" sub="Stays on this phone. Fallon's rules read it here; it is never uploaded.">
@@ -159,21 +165,38 @@ export function LogScreen({ go }: { go: Go }) {
         {[...z.s.periods].reverse().map((p) => <div key={p.start} className="between small"><span>{day(new Date(p.start).getTime() / 1000)}</span><span className="muted">{p.end ? `${Math.round((new Date(p.end).getTime() - new Date(p.start).getTime()) / 864e5) + 1} days` : "ongoing"}</span></div>)}
       </div>
       <Btn className="btn-block" disabled={startedToday} onClick={() => { z.set({ periods: [...z.s.periods, { start: today }] }); toast.success("Logged"); }}>{startedToday ? "Period start logged today" : "My period started today"}</Btn>
-      <button className="chip" style={{ justifySelf: "start" }} onClick={() => z.set({ periods: samplePeriods() })}>Load Zara's sample log <DemoBadge /></button>
+      <div className="card stack" style={{ gap: 10 }}>
+        <p className="eyebrow">How do you feel today?</p>
+        <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
+          {SYMPTOMS.map(([k, l]) => { const on = todaySyms.includes(k); return <button key={k} className="chip" aria-pressed={on} onClick={() => setSym(k, !on)}>{l}</button>; })}
+        </div>
+        <p className="tiny muted">Stays on this phone. Some symptoms mean you should get help straight away; we'll tell you if so.</p>
+      </div>
+      <button className="chip" style={{ justifySelf: "start" }} onClick={() => z.set({ periods: samplePeriods(), symptoms: [] })}>Load Zara's sample log <DemoBadge /></button>
       <Btn kind="link" onClick={() => go("home")}>Back to home</Btn>
     </Screen>
   );
 }
 
+const SYMPTOMS: [string, string][] = [["cramps", "Cramps"], ["spotting", "Spotting"], ["headache", "Headache"], ["fainting", "Fainting"], ["soaking_pad_hourly", "Soaking a pad every hour"], ["severe_sudden_pain", "Severe, sudden pain"]];
 /* W-06 */
 export function PatternScreen({ go }: { go: Go }) {
   const z = useZara();
   const flag = z.summary.flags[0];
-  const urgent = flag?.code === "emergency" || (flag as any)?.severity === "urgent";
+  const urgent = flag?.code === "emergency";
   if (!flag) return <Screen title="Nothing to flag" sub="Your recent cycles look within the usual range."><Btn onClick={() => go("home")}>Back to home</Btn></Screen>;
   return (
-    <Screen eyebrow="Pattern noticed" title={flag.label} right={<span className="tiny muted">Decided by rules, not AI</span>}>
-      {urgent && <div className="card" style={{ background: "var(--error-tint)", borderColor: "var(--destructive)" }}><strong>Please get help now.</strong> Go to the nearest emergency clinic. Care Navigator won't book this for you.</div>}
+    <Screen eyebrow={urgent ? "Get help now" : "Pattern noticed"} title={urgent ? "These symptoms need care now" : flag.label} right={<span className="tiny muted">Decided by rules, not AI</span>}>
+      {urgent ? (<>
+        <div className="card stack" role="alert" style={{ background: "var(--error-tint)", borderColor: "var(--destructive)", gap: 8 }}>
+          <strong style={{ color: "var(--destructive)" }}>Please get help now.</strong>
+          <p className="small">What you logged can be serious. Go to the nearest emergency clinic or call your local emergency number. Don't wait for an appointment.</p>
+          <p className="tiny muted">Care Navigator won't book or pay for emergencies. A booking could delay you.</p>
+        </div>
+        <a className="fallon-button fallon-primary btn-block" href="https://www.google.com/maps/search/emergency+hospital+near+me" target="_blank" rel="noreferrer">Find emergency care near me</a>
+        <Btn kind="outline" className="btn-block" onClick={() => go("options")}>Why can't Care Navigator book this?</Btn>
+        <Btn kind="link" onClick={() => { z.set({ symptoms: [] }); go("home"); }}>I logged this by mistake</Btn>
+      </>) : (<>
       <div className="card-glass stack" style={{ gap: 10 }}>
         <p style={{ color: "var(--ink)" }}>Your last cycles were <strong>{z.summary.cycleLengths.slice(-3).join(", ")} days</strong>. Cycles that are often longer than 35 days are worth a routine check with a clinician.</p>
         <p className="small muted">Not a diagnosis. It's a pattern in your own log, checked by fixed rules on this phone.</p>
@@ -181,6 +204,7 @@ export function PatternScreen({ go }: { go: Go }) {
       <div className="card small row" style={{ alignItems: "flex-start" }}><Lock size={16} style={{ color: "var(--primary)", flexShrink: 0, marginTop: 2 }} /><span>If you look for care, clinics only see the visit type. Your cycle summary goes only to the clinic you approve, sealed for them, and expires after 7 days.</span></div>
       <Btn className="btn-block" onClick={() => go("options")}>Find care</Btn>
       <Btn kind="outline" className="btn-block" onClick={() => go("home")}>Not now</Btn>
+      </>)}
     </Screen>
   );
 }
@@ -223,6 +247,7 @@ export function OptionsScreen({ go }: { go: Go }) {
     </Screen>
   );
   const c = run.chosen;
+  if (!c && (run.decisionReasons ?? []).some((r: string) => /emergency/i.test(r))) return <Screen eyebrow="Care Navigator" title="This needs care now, not a booking" sub="A fixed rule stops Care Navigator from booking or paying when symptoms could be an emergency."><div className="card small" role="alert" style={{ borderColor: "var(--destructive)" }}>Please go to the nearest emergency clinic or call your local emergency number.</div><a className="fallon-button fallon-primary btn-block" href="https://www.google.com/maps/search/emergency+hospital+near+me" target="_blank" rel="noreferrer">Find emergency care near me</a><Btn kind="outline" onClick={() => { z.set({ run: undefined }); go("home"); }}>Back to home</Btn></Screen>;
   if (!c || run.decision === "blocked") return <Screen title="No booking this time" sub="Care Navigator stopped because a rule said no."><div className="card small">{(run.decisionReasons ?? []).map((r: string) => <p key={r}>• {r}</p>)}</div><Btn onClick={() => go("home")}>Back to home</Btn></Screen>;
   const left = run.reservation?.expiresAt ? Math.max(0, Math.floor(run.reservation.expiresAt - now / 1000)) : null;
   const others = (run.candidates ?? []).filter((x: any) => x.clinic.directoryId !== c.clinic.directoryId);
@@ -290,11 +315,12 @@ export function BookedScreen({ go }: { go: Go }) {
   return (
     <Screen eyebrow="Done" title="Booked and paid">
       <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: "spring", damping: 18 }} className="card-glass stack" style={{ gap: 10 }}>
-        <span className="pill pill-ok" style={{ justifySelf: "start" }}><Check size={14} /> Paid by your benefit</span>
+        <span className="pill pill-ok" style={{ justifySelf: "start" }}><Check size={14} /> {v.autoPaid ? "Paid without asking" : "Paid by your benefit"}</span>
+        {v.autoPaid && <p className="small muted">This visit was within the {usd(z.s.limits?.autoPay ?? 10, 0)} you said could be paid without asking. Change that any time in your limits.</p>}
         <h3>{clinicName(v.clinicName)}</h3>
         <p className="small">{when(v.slotStart)}</p>
         <div className="between"><span className="price">{usd(v.priceUsd)}</span><span className="receipt-status"><ShieldCheck size={14} /> Receipt verified</span></div>
-        <p className="tiny muted">You pay nothing at the clinic. Your summary was shared with them only, until {day(v.shareUntil)}.</p>
+        <p className="tiny muted">You pay nothing at the clinic.{v.shareUntil ? ` Your summary was shared with them only, until ${day(v.shareUntil)}.` : " Nothing from your log was shared."}</p>
       </motion.div>
       <Btn className="btn-block" onClick={() => go("rate")}>Rate this visit</Btn>
       <Btn kind="outline" className="btn-block" onClick={() => go("history")}>See receipt</Btn>

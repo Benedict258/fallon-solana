@@ -19,7 +19,7 @@ export default function Landing() {
   useEffect(() => { document.title = title; }, []);
   const [notice, setNoticeRaw] = useState<string | null>(null);
   const navigate = useNavigate();
-  const ROUTES: Record<string, string> = { "Fund a care pool": "/sponsor", "I have an invite code": "/app/join", "Sign in": "/sign-in", "Watch the 3-minute demo": "/demo", "Demo video": "/demo", "Verify a receipt": "/verify" };
+  const ROUTES: Record<string, string> = { "Fund a care pool": "/sponsor", "I have an invite code": "/app/join", "Sign in": "/sign-in", "Watch the 3-minute demo": "/demo", "Demo video": "/demo", "Book a 20-minute walkthrough": "/demo", "Verify a receipt": "/verify" };
   const setNotice = (a: string | null) => (a && ROUTES[a] ? navigate(ROUTES[a]) : setNoticeRaw(a));
   const [menu, setMenu] = useState(false);
   const [faq, setFaq] = useState<number | null>(null);

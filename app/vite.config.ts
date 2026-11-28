@@ -8,5 +8,21 @@ export default defineConfig({
   resolve: { alias: { buffer: "buffer/", "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   server: { port: 5173, proxy: { "/api": "http://localhost:8787" } },
   preview: { port: 4173, proxy: { "/api": process.env.FALLON_API_TARGET ? { target: process.env.FALLON_API_TARGET, changeOrigin: true, secure: true } : "http://localhost:8787" } },
-  build: { outDir: "dist", chunkSizeWarningLimit: 4000 },
+  build: {
+    outDir: "dist",
+    chunkSizeWarningLimit: 600,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return;
+          if (/[\\/](buffer|base64-js|ieee754)[\\/]/.test(id)) return "buffer";
+          if (/@solana|bn\.js|bs58|borsh|tweetnacl|@noble|superstruct|rpc-websockets|jayson|eventemitter3/.test(id)) return "solana";
+          if (id.includes("@supabase")) return "supabase";
+          if (id.includes("framer-motion") || id.includes("motion-dom") || id.includes("motion-utils")) return "motion";
+          if (id.includes("@radix-ui") || id.includes("sonner") || id.includes("lucide-react")) return "ui";
+          if (/[\\/](react|react-dom|react-router|react-router-dom|scheduler)[\\/]/.test(id)) return "react";
+        },
+      },
+    },
+  },
 });
