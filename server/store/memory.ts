@@ -1,4 +1,4 @@
-import type { RunRecord, ShareRecord, Store, SponsorReceipt, SponsorNotification, OpsReceipt } from "./types";
+import type { DocKind, RunRecord, ShareRecord, Store, SponsorReceipt, SponsorNotification, OpsReceipt } from "./types";
 
 /** Per-process store (local dev / tests). Not shared across serverless instances. */
 export class MemoryStore implements Store {
@@ -25,4 +25,8 @@ export class MemoryStore implements Store {
   async listShares(f: { clinic?: string; enrollment?: string }) {
     return [...this.shares.values()].filter((s) => (!f.clinic || s.clinic === f.clinic) && (!f.enrollment || s.enrollment === f.enrollment));
   }
+  private docs = new Map<string, unknown>();
+  async putDoc<T>(kind: DocKind, id: string, value: T) { this.docs.set(`${kind}:${id}`, value); }
+  async getDoc<T>(kind: DocKind, id: string) { return (this.docs.get(`${kind}:${id}`) as T) ?? null; }
+  async listDocs<T>(kind: DocKind) { return [...this.docs].filter(([k]) => k.startsWith(`${kind}:`)).map(([, v]) => v as T); }
 }

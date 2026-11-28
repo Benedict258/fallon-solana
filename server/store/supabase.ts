@@ -1,5 +1,5 @@
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
-import type { RunRecord, ShareRecord, Store, SponsorReceipt, SponsorNotification, OpsReceipt } from "./types";
+import type { DocKind, RunRecord, ShareRecord, Store, SponsorReceipt, SponsorNotification, OpsReceipt } from "./types";
 
 /** Supabase-backed store. Schema: supabase/schema.sql. Uses the service-role key server-side only. */
 export class SupabaseStore implements Store {
@@ -65,5 +65,17 @@ export class SupabaseStore implements Store {
     if (f.enrollment) q = q.eq("enrollment", f.enrollment);
     const { data } = await q;
     return (data ?? []).map((d: any) => d.record as ShareRecord);
+  }
+  async putDoc<T>(kind: DocKind, id: string, value: T) {
+    const { error } = await this.db.from("console_docs").upsert({ kind, id, data: value, updated_at: new Date().toISOString() });
+    if (error) throw error;
+  }
+  async getDoc<T>(kind: DocKind, id: string) {
+    const { data } = await this.db.from("console_docs").select("data").eq("kind", kind).eq("id", id).maybeSingle();
+    return (data?.data as T) ?? null;
+  }
+  async listDocs<T>(kind: DocKind) {
+    const { data } = await this.db.from("console_docs").select("data").eq("kind", kind);
+    return (data ?? []).map((d: any) => d.data as T);
   }
 }

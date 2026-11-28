@@ -44,3 +44,8 @@ create policy "public clinic directory" on clinics for select using (true);
 alter publication supabase_realtime add table sponsor_notifications;
 
 -- Optional: Database Webhook on flag_shares -> POST {APP_URL}/api/agent/run (spec §2.1); configure in the dashboard.
+
+-- Console records: invites, clinic applications, clinic quote rules, sponsor profile, role map.
+-- Server (service role) only; no client policies.
+create table if not exists console_docs (kind text not null, id text not null, data jsonb not null, updated_at timestamptz default now(), primary key (kind, id));
+alter table console_docs enable row level security;

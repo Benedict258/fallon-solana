@@ -164,7 +164,7 @@ npx tsx scripts/dev-server.ts            # API on :8787
 npm run dev:app                          # UI on :5173 (proxies /api)
 ```
 
-The repo is laid out as: `programs/care_pool` (Anchor), `sdk/` (TS client, PDAs, quote/approval/share crypto, rules), `server/` (routes, agent, indexer, stores), `api/[...path].ts` (Vercel function), `app/` (Vite + React, minimal UI), `scripts/` (seed, e2e, dev server), `supabase/schema.sql`.
+The repo is laid out as: `programs/care_pool` (Anchor), `sdk/` (TS client, PDAs, quote/approval/share crypto, rules), `server/` (routes, agent, indexer, stores), `api/handler.ts` (Vercel function; all /api/* rewrite to it), `app/` (Vite + React, minimal UI), `scripts/` (seed, e2e, dev server), `supabase/schema.sql`.
 
 ### Devnet addresses
 

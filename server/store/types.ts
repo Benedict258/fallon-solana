@@ -91,4 +91,9 @@ export interface Store {
   putShare(s: ShareRecord): Promise<void>;
   getShare(id: string): Promise<ShareRecord | null>;
   listShares(f: { clinic?: string; enrollment?: string }): Promise<ShareRecord[]>;
+  /** Small console records (invites, clinic applications, quote rules, sponsor profile, roles). */
+  putDoc<T>(kind: DocKind, id: string, value: T): Promise<void>;
+  getDoc<T>(kind: DocKind, id: string): Promise<T | null>;
+  listDocs<T>(kind: DocKind): Promise<T[]>;
 }
+export type DocKind = "invite" | "clinic_application" | "clinic_rules" | "sponsor_profile" | "role";
