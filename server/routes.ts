@@ -35,11 +35,11 @@ const K_MIN = 5; // aggregates below this count are hidden on the sponsor dashbo
 // ───────── config & health ─────────
 on("GET", "/api/config", async () => {
   const { env, client, sponsor } = chain();
-  const cfg = await client.fetchConfig();
+  const [cfg, st] = await Promise.all([client.fetchConfig(), storeStatus()]);
   return {
     cluster: env.cluster, rpc: /api\.devnet\.solana\.com|localhost|127\.0\.0\.1/.test(env.rpc) ? env.rpc : `${new URL(env.rpc).host} (dedicated RPC; key hidden)`, programId: client.programId.toBase58(), mint: client.mint.toBase58(),
     agent: env.agent.publicKey.toBase58(), feeTreasury: cfg?.feeTreasury ?? null, sponsor: sponsor.toBase58(), sponsorAuthority: env.sponsorAuthority.publicKey.toBase58(),
-    intermediary: env.intermediary.publicKey.toBase58(), store: getStore().name, custody: "program-owned vault; no withdrawal (funds committed to care)", llm: env.groqKey ? "groq" : "template", firecrawl: !!env.firecrawlKey,
+    intermediary: env.intermediary.publicKey.toBase58(), store: st.backend === "supabase" ? "supabase" : getStore().name, custody: "program-owned vault; no withdrawal (funds committed to care)", llm: env.groqKey ? "groq" : "template", firecrawl: !!env.firecrawlKey,
     pollarPublishableKey: env.pollarPublishableKey ?? null, demo: { inviteExample: ops.inviteCode(1) },
   };
 });
