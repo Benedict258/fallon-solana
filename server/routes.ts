@@ -3,6 +3,7 @@
  * scripts/dev-server.ts locally. See README "API" for the contract.
  */
 import * as C from "./console";
+import { guard, guardStatus } from "./guard";
 import { sweepExpiredReservations } from "./agent/sweeper";
 import { publicReceipt, serviceAggregates } from "./indexer";
 import { PublicKey } from "@solana/web3.js";
@@ -242,6 +243,7 @@ on("POST", "/api/webhooks/helius", async (r) => {
 });
 /** Vercel cron (vercel.json): index events, treasury alerts, audit. */
 // ───────── console: partner, clinic onboarding, sponsor setup, impact, her views, role lookup ─────────
+on("GET", "/api/guard", async () => guardStatus());
 on("GET", "/api/me", async (r) => C.me({ email: r.query.email, wallet: r.query.wallet }));
 on("POST", "/api/partner/invites", async (r) => C.createInvites(r.body ?? {}));
 on("GET", "/api/partner/invites", async () => C.listInvites());
@@ -298,9 +300,10 @@ export async function handle(req: Req): Promise<Res> {
     const params = match(pat, req.path);
     if (!params) continue;
     try {
+      await guard(m, pat, req.headers);
       return { status: 200, json: await h(req, params) };
     } catch (e: any) {
-      return { status: e?.status ?? 500, json: { error: String(e?.message ?? e), logs: e?.logs } };
+      return { status: e?.status ?? 500, json: { error: String(e?.message ?? e), ...(e?.extra ?? {}), logs: e?.logs } };
     }
   }
   return { status: 404, json: { error: "not found" } };

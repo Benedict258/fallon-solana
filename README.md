@@ -160,6 +160,19 @@ Base URL: `/api`. Request and response bodies are JSON. Amounts are in base unit
 | `GET /enrollment/:address/receipts` · `GET /enrollment/:address/shares` | Her receipts (from on-chain events) and her data shares (active, released, revoked) |
 | `POST /demo/heal` · `POST /demo/carekey` | Demo helpers |
 
+## 8a. Public demo guard
+
+The hosted demo is public, so `server/guard.ts` protects every route that writes or spends:
+
+| Guard | Setting |
+|---|---|
+| Per-IP rate limits (rolling hour) | enrol 10 · agent run 20 · approve/decline/relay submit 30 · share release/revoke 30 · relay build 60 · clinic quote 60 · sweep 6 · audit run 6 · Firecrawl ingest 5 · insights 30 · invites 10 (revoke 20) · clinic register 3 · clinic rules 20 · admin routes 10 |
+| Global daily caps (UTC day) | enrolments `FALLON_DAILY_ENROL_CAP` (150), agent runs `FALLON_DAILY_AGENT_RUN_CAP` (400) |
+| SOL floor on spend routes | agent ≥ `FALLON_SOL_FLOOR_AGENT` (0.02 SOL), funder (sponsor authority, which pays rent for clinic registration) ≥ `FALLON_SOL_FLOOR_FUNDER` (0.005 SOL) |
+| Admin token (`x-fallon-admin-token`, env `FALLON_DEMO_ADMIN_TOKEN`) | clinic approve, sponsor setup, pause, plus clinic re-activate, deposit, agent policy, demo top-up signing, demo heal |
+
+Responses are friendly JSON: `403 {code:"admin_only"}`, `429 {code:"rate_limited", retryAfterSec}`, `429 {code:"daily_cap"}`, `503 {code:"sol_floor", balances}`. Read-only routes are never guarded. `GET /api/guard` shows the current settings. Counters live in memory, one set per serverless instance: enough to stop casual abuse of a devnet demo, but not a security boundary. Set `FALLON_GUARD=off` for local tests.
+
 ## 9. Run it
 
 Prerequisites: Node 20+, Rust, Solana CLI 2.x, Anchor 1.2.

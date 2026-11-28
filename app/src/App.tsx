@@ -10,7 +10,7 @@ import "@pollar/react/styles.css";
 import { signApproval, receiptCommitment, randomSalt, type SignedQuote, type ShareScope } from "../../sdk/quote";
 import { encryptForClinic } from "../../sdk/share";
 import { summarize, type PeriodEntry } from "../../sdk/rules";
-import { get, post } from "./api";
+import { get, post , setAdminToken, hasAdminToken } from "./api";
 import { loadCareKey, newCareKey, forgetCareKey } from "./carekey";
 
 const POLLAR_KEY = import.meta.env.VITE_POLLAR_API_KEY as string | undefined;
@@ -162,6 +162,7 @@ function Sponsor() {
         <button onClick={() => show(post("/api/demo/treasury/sign-topup"))}>Sign top-up draft (demo key)</button>
         <button onClick={() => show(post("/api/audit/run"))}>Run audit agent</button>
         <button onClick={() => show(get("/api/agent/ops"))}>Agent ops budget</button>
+        <button onClick={() => { const t = prompt("Demo admin token (stored in this browser only; empty to clear)") ?? ""; setAdminToken(t.trim()); alert(t.trim() ? "Admin token set" : "Admin token cleared"); }}>{hasAdminToken() ? "Admin: on" : "Admin token"}</button>
         <button onClick={() => show(post("/api/sponsor/deposit", { amountUsd: 500 }))}>Deposit 500 test-USDC</button>
         <button onClick={() => show(post("/api/sponsor/pause", { paused: !s?.paused }))}>{s?.paused ? "Resume" : "Pause"} pool</button>
         <button onClick={() => show(get("/api/sponsor/digest"))}>Email digest (stub)</button>
