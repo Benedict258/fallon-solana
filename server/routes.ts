@@ -16,7 +16,7 @@ import { directoryWithChain, clinicBoxKey, quoteProvider } from "./clinics";
 import { firecrawlExtract } from "./clinics/firecrawl";
 import { runNavigator, payWithApproval, readPolicy, releaseReservation } from "./agent/navigator";
 import { GroqExplainer, DISCLAIMER } from "./agent/llm";
-import { getStore, type ShareRecord } from "./store";
+import { getStore, storeStatus, type ShareRecord } from "./store";
 import { syncSponsor, receiptsCsv, digest } from "./indexer";
 import { treasury } from "./agent/treasury";
 import { runAudit } from "./agent/audit";
@@ -246,6 +246,7 @@ on("POST", "/api/webhooks/helius", async (r) => {
 /** Vercel cron (vercel.json): index events, treasury alerts, audit. */
 // ───────── console: partner, clinic onboarding, sponsor setup, impact, her views, role lookup ─────────
 on("GET", "/api/guard", async () => guardStatus());
+on("GET", "/api/store", async () => storeStatus());
 on("GET", "/api/me", async (r) => C.me({ email: r.query.email, wallet: r.query.wallet }));
 on("POST", "/api/partner/invites", async (r) => C.createInvites(r.body ?? {}));
 on("GET", "/api/partner/invites", async () => C.listInvites());

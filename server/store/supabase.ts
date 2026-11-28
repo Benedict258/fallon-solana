@@ -8,6 +8,11 @@ export class SupabaseStore implements Store {
   constructor(url: string, serviceKey: string) {
     this.db = createClient(url, serviceKey, { auth: { persistSession: false } });
   }
+  async schemaVersion() {
+    const { data, error } = await this.db.from("fallon_schema_version").select("version").maybeSingle();
+    if (error) throw error;
+    return Number((data as any)?.version ?? 0);
+  }
   async putReceipt(r: SponsorReceipt) {
     const { error } = await this.db.from("sponsor_receipts").upsert({ signature: r.signature, sponsor: r.sponsor, clinic: r.clinic, service: r.service, amount: r.amount, fee: r.fee, leaf_index: r.leafIndex, ts: new Date(r.ts * 1000).toISOString(), record: r });
     if (error) throw error;
