@@ -1,0 +1,59 @@
+{
+ "normalized": {
+  "name": "Microafia Healthcare",
+  "city": "Nairobi",
+  "country": "Kenya",
+  "languages": [],
+  "services": [
+   "diagnostics"
+  ],
+  "listPrices": {
+   "diagnostics": [
+    11.55,
+    26.95
+   ]
+  },
+  "source": "firecrawl",
+  "sourceUrl": "https://www.microafiahealthcare.co.ke/imaging-services",
+  "currencyNote": "prices converted to USD with caller-supplied rates; display and price-guard only"
+ },
+ "warnings": [],
+ "services": [
+  {
+   "name": "Obstetric (ANC) scan",
+   "class": "diagnostics",
+   "price_amount": 1500,
+   "currency": "KSh"
+  },
+  {
+   "name": "Pelvic scan (female)",
+   "class": "diagnostics",
+   "price_amount": 1500,
+   "currency": "KSh"
+  },
+  {
+   "name": "Breast scan",
+   "class": "diagnostics",
+   "price_amount": 2000,
+   "currency": "KSh"
+  },
+  {
+   "name": "Abdominal scan",
+   "class": "diagnostics",
+   "price_amount": 1500,
+   "currency": "KSh"
+  },
+  {
+   "name": "KUB / KUBP scan",
+   "class": "diagnostics",
+   "price_amount": 2000,
+   "currency": "KSh"
+  },
+  {
+   "name": "Prostate scan",
+   "class": "diagnostics",
+   "price_amount": 2000,
+   "currency": "KSh"
+  }
+ ]
+}
