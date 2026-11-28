@@ -30,10 +30,64 @@ export interface ShareRecord {
   revoked: boolean;
   createdAt: number;
 }
+/** Sponsor-facing receipt: money facts only. No health data, no Care Key / enrollment identity. */
+export interface SponsorReceipt {
+  signature: string;
+  sponsor: string;
+  clinic: string;
+  clinicName?: string;
+  service: string;
+  amount: string; // base units (6 dp)
+  fee: string;
+  net: string;
+  feeBps: number;
+  userApproved: boolean;
+  leaf: string;
+  leafIndex: number;
+  receiptsRoot: string;
+  decisionDigest: string;
+  ts: number; // unix seconds (event ts)
+  explorer: string;
+}
+export type NotificationKind =
+  | "pool_funded" | "quote_reserved" | "reservation_released" | "payment" | "clinic_paused" | "pool_paused" | "agent_policy_set"
+  | "low_balance" | "runway" | "audit_flag" | "ops_spend";
+export interface SponsorNotification {
+  id: string; // deterministic: "<signature>:<eventIndex>" or "<kind>:<dedupeKey>"
+  sponsor: string;
+  kind: NotificationKind;
+  severity: "info" | "warning" | "critical";
+  title: string;
+  body: string;
+  data?: Record<string, unknown>;
+  signature?: string;
+  ts: number;
+  read?: boolean;
+}
+/** Agent ops-budget micro-payment (tool use). Paid from the ops wallet, never the care pool. */
+export interface OpsReceipt {
+  id: string;
+  tool: string;
+  units: number;
+  amount: string;
+  signature: string;
+  explorer: string;
+  memo: string;
+  ts: number;
+}
 export interface Store {
+  putReceipt(r: SponsorReceipt): Promise<void>;
+  listReceipts(sponsor: string): Promise<SponsorReceipt[]>;
+  putNotification(n: SponsorNotification): Promise<boolean>; // false if it already existed
+  listNotifications(sponsor: string, limit?: number): Promise<SponsorNotification[]>;
+  putOpsReceipt(r: OpsReceipt): Promise<void>;
+  listOpsReceipts(limit?: number): Promise<OpsReceipt[]>;
+  getCursor(key: string): Promise<string | null>;
+  setCursor(key: string, value: string): Promise<void>;
   name: string;
   putRun(r: RunRecord): Promise<void>;
   getRun(id: string): Promise<RunRecord | null>;
+  listRuns(limit?: number): Promise<RunRecord[]>;
   putShare(s: ShareRecord): Promise<void>;
   getShare(id: string): Promise<ShareRecord | null>;
   listShares(f: { clinic?: string; enrollment?: string }): Promise<ShareRecord[]>;

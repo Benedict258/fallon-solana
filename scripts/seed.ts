@@ -54,7 +54,7 @@ export async function runSeed(opts: { log?: (s: string) => void } = {}) {
     sendAndConfirmTransaction(conn, new Transaction().add(...ixs), signers, { commitment: "confirmed" });
 
   // SOL for the relayer (pays her fees + rent) and the sponsor (pays its own account rent)
-  const need: [PublicKey, number][] = [[agent.publicKey, Number(process.env.SEED_AGENT_SOL ?? (local ? 20 : 0.2))], [sponsorAuth.publicKey, Number(process.env.SEED_SPONSOR_SOL ?? (local ? 5 : 0.06))]];
+  const need: [PublicKey, number][] = [[agent.publicKey, Number(process.env.SEED_AGENT_SOL ?? (local ? 20 : 0.1))], [sponsorAuth.publicKey, Number(process.env.SEED_SPONSOR_SOL ?? (local ? 5 : 0.045))]];
   for (const [pk, sol] of need) {
     const bal = (await conn.getBalance(pk)) / LAMPORTS_PER_SOL;
     if (bal >= sol * 0.5) continue;
@@ -103,6 +103,24 @@ export async function runSeed(opts: { log?: (s: string) => void } = {}) {
     await send([await client.registerClinic(sponsorAuth.publicKey, { quoteKey: qk.publicKey, payout, name: c.name.slice(0, 32), services: serviceMask(...(c.services as any)), verifiedUntil: Math.floor(Date.now() / 1000) + 365 * 86400, verificationRef: ref })], [sponsorAuth]);
     log(`registered ${c.id} -> ${addr}`);
   }
+  // Policy wallet: the sponsor's on-chain limits for the agent key (allowlist = the registered clinics).
+  if (!(await client.fetchAgentPolicy(sponsor)) || process.env.SEED_RESET_AGENT_POLICY) {
+    const allow = (await client.listClinics(sponsor)).slice(0, 8).map((c) => new PublicKey(c.address));
+    await send([await client.setAgentPolicy(sponsorAuth.publicKey, {
+      perVisitCap: toUnits(Number(process.env.FALLON_AGENT_PER_VISIT_USD ?? 40)), dailyCap: toUnits(Number(process.env.FALLON_AGENT_DAILY_USD ?? 300)),
+      autoPayMax: toUnits(Number(process.env.FALLON_AGENT_AUTOPAY_MAX_USD ?? 10)), categories: serviceMask("consultation", "diagnostics", "follow_up", "supplies"), allowlist: allow,
+    })], [sponsorAuth]);
+    log(`agent policy set (allowlist: ${allow.length} clinics)`);
+  }
+  // Agent ops budget: a SEPARATE wallet that pays for tools (never the care pool).
+  if (!process.env.FALLON_OPS_KEY) { const k = Keypair.generate(); upsertEnv({ FALLON_OPS_KEY: b58(k) }); process.env.FALLON_OPS_KEY = b58(k); }
+  if (!process.env.FALLON_TOOL_PROVIDER) { const k = Keypair.generate(); upsertEnv({ FALLON_TOOL_PROVIDER: k.publicKey.toBase58() }); process.env.FALLON_TOOL_PROVIDER = k.publicKey.toBase58(); }
+  const ops = key("FALLON_OPS_KEY");
+  const toolProvider = new PublicKey(process.env.FALLON_TOOL_PROVIDER!);
+  let opsBal = 0n;
+  try { opsBal = BigInt((await conn.getTokenAccountBalance(ata(ops.publicKey, client.mint))).value.amount); } catch { /* none */ }
+  if (opsBal < toUnits(2)) { await send([await client.mintTestUsdc(agent.publicKey, ops.publicKey, toUnits(5))], [agent]); log("ops budget wallet funded with 5 test USDC (separate from the care pool)"); }
+  if (!(await conn.getAccountInfo(ata(toolProvider, client.mint)))) await send([await client.mintTestUsdc(agent.publicKey, toolProvider, 1n)], [agent]);
   const fin = (await client.fetchSponsor(sponsor))!;
   log(`ready: sponsor=${sponsor.toBase58()} budget=${fromUnits(fin.budget.available)} USDC clinics=${(await client.listClinics(sponsor)).length}`);
   return { sponsor: sponsor.toBase58(), programId: client.programId.toBase58() };

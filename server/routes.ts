@@ -11,9 +11,13 @@ import { firecrawlExtract } from "./clinics/firecrawl";
 import { runNavigator, payWithApproval, readPolicy, releaseReservation } from "./agent/navigator";
 import { GroqExplainer, DISCLAIMER } from "./agent/llm";
 import { getStore, type ShareRecord } from "./store";
+import { syncSponsor, receiptsCsv, digest } from "./indexer";
+import { treasury } from "./agent/treasury";
+import { runAudit } from "./agent/audit";
+import { opsStatus, payForTool } from "./agent/opsbudget";
 import * as ops from "./ops";
 
-export interface Req { method: string; path: string; query: Record<string, string>; body: any }
+export interface Req { method: string; path: string; query: Record<string, string>; body: any; headers?: Record<string, string | undefined> }
 export interface Res { status: number; json: unknown }
 type Handler = (r: Req, params: Record<string, string>) => Promise<unknown>;
 
@@ -29,7 +33,7 @@ on("GET", "/api/config", async () => {
   return {
     cluster: env.cluster, rpc: env.rpc, programId: client.programId.toBase58(), mint: client.mint.toBase58(),
     agent: env.agent.publicKey.toBase58(), feeTreasury: cfg?.feeTreasury ?? null, sponsor: sponsor.toBase58(), sponsorAuthority: env.sponsorAuthority.publicKey.toBase58(),
-    intermediary: env.intermediary.publicKey.toBase58(), store: getStore().name, allowanceModule: env.allowanceEnabled, llm: env.groqKey ? "groq" : "template", firecrawl: !!env.firecrawlKey,
+    intermediary: env.intermediary.publicKey.toBase58(), store: getStore().name, custody: "program-owned vault; no withdrawal (funds committed to care)", llm: env.groqKey ? "groq" : "template", firecrawl: !!env.firecrawlKey,
     pollarPublishableKey: env.pollarPublishableKey ?? null, demo: { inviteExample: ops.inviteCode(1) },
   };
 });
@@ -166,7 +170,9 @@ on("POST", "/api/share/revoke", async (r) => {
 on("POST", "/api/ingest/firecrawl", async (r) => {
   const { env } = chain();
   if (!env.firecrawlKey) throw bad("FIRECRAWL_API_KEY not configured", 501);
-  return firecrawlExtract(String(r.body?.url ?? ""), env.firecrawlKey, r.body?.fxToUsd ?? {});
+  const opsPayment = await payForTool("firecrawl_scrape", 1, String(r.body?.url ?? "").replace(/^https?:\/\//, "")).catch((e) => ({ error: String(e?.message ?? e) }));
+  const out = await firecrawlExtract(String(r.body?.url ?? ""), env.firecrawlKey, r.body?.fxToUsd ?? {});
+  return { ...out, opsPayment };
 });
 
 // ───────── sponsor dashboard (k-gated aggregates; no identities) ─────────
@@ -185,17 +191,57 @@ on("GET", "/api/sponsor", async () => {
     custody: s.fundingMode === "vault" ? {
       mode: "vault", vaultUsd: fromUnits(s.budget.available), reservedUsd: fromUnits(s.reserved), availableUsd: fromUnits(s.available),
       note: "Program-owned vault. Funds are committed to care and cannot be withdrawn; reserved amounts are held per visit and return to available on expiry or decline.",
-    } : { mode: "delegation (optional allowance module, roadmap)" },
+    } : { mode: "unsupported" },
+    agentPolicy: await client.fetchAgentPolicy(sponsor),
     clinics: clinics.map((c) => ({ address: c.address, name: c.name, active: c.active, services: c.serviceNames, verifiedUntil: c.verifiedUntil })),
     receipts: receipts.map((x) => ({ explorer: explorer(x.signature), clinic: x.clinic, amountUsd: fromUnits(x.amount), feeUsd: fromUnits(x.fee), service: x.service, leaf: x.leaf, leafIndex: x.leafIndex, decisionDigest: x.decisionDigest, userApproved: x.userApproved, blockTime: x.blockTime })),
   };
 });
 on("POST", "/api/sponsor/clinic", async (r) => ops.setClinicActive(String(r.body?.clinic), !!r.body?.active));
 on("POST", "/api/sponsor/pause", async (r) => ops.setPaused(!!r.body?.paused));
-on("POST", "/api/sponsor/delegation", async (r) => (r.body?.action === "revoke" ? ops.revokeDelegation() : ops.grantDelegation()));
 on("POST", "/api/sponsor/deposit", async (r) => ops.deposit(toUnits(Number(r.body?.amountUsd ?? 0))));
 on("POST", "/api/demo/heal", async () => ops.demoHeal());
 on("POST", "/api/demo/carekey", async () => ops.newDemoCareKey()); // convenience for scripts; browsers generate their own
+
+// ───────── receipts, notifications, treasury, audit, ops budget ─────────
+on("GET", "/api/sponsor/receipts", async (r) => {
+  await syncSponsor().catch(() => undefined);
+  const rows = await getStore().listReceipts(chain().sponsor.toBase58());
+  if (r.query.format === "csv") return { __raw: receiptsCsv(rows), contentType: "text/csv", filename: "fallon-receipts.csv" };
+  return { count: rows.length, totals: { amountUsd: rows.reduce((a, x) => a + Number(fromUnits(x.amount)), 0), feeUsd: rows.reduce((a, x) => a + Number(fromUnits(x.fee)), 0) }, receipts: rows, note: "Money facts only: no health data, no Care Key or enrolment identity." };
+});
+on("GET", "/api/sponsor/notifications", async (r) => {
+  await syncSponsor({ force: true }).catch(() => undefined);
+  await treasury({ notify: true }).catch(() => undefined); // low-balance / runway alerts
+  return { notifications: await getStore().listNotifications(chain().sponsor.toBase58(), Number(r.query.limit ?? 100)), realtime: getStore().name === "supabase" ? "subscribe to sponsor_notifications via Supabase Realtime" : "polling (Supabase not configured)" };
+});
+on("GET", "/api/sponsor/digest", async () => digest());
+on("GET", "/api/sponsor/treasury", async () => treasury({ notify: true }));
+on("POST", "/api/sponsor/treasury/submit", async (r) => ops.submitSponsorSigned(String(r.body?.transaction ?? "")));
+on("POST", "/api/demo/treasury/sign-topup", async () => {
+  const t = await treasury({ notify: false });
+  if (!t.topUpDraft) return { skipped: true, reason: "no top-up recommended" };
+  const { env, client } = chain();
+  await ops.sendIxs([await client.mintTestUsdc(env.agent.publicKey, env.sponsorAuthority.publicKey, toUnits(t.topUpDraft.amountUsd))], []); // devnet: give the demo sponsor test-USDC
+  return { ...(await ops.signTopUpDraftAsDemoSponsor(t.topUpDraft.transaction)), amountUsd: t.topUpDraft.amountUsd, note: "DEMO: server holds the demo sponsor key. Real sponsors sign the draft in their own wallet." };
+});
+on("POST", "/api/sponsor/agent-policy", async (r) => ops.setAgentPolicy(r.body ?? {}));
+on("GET", "/api/agent/ops", async () => opsStatus());
+on("POST", "/api/audit/run", async () => runAudit());
+/** Helius (or any) webhook: authenticated by a shared secret header; triggers indexing + audit. */
+on("POST", "/api/webhooks/helius", async (r) => {
+  const secret = process.env.FALLON_WEBHOOK_SECRET;
+  if (!secret || r.headers?.authorization !== secret) throw bad("unauthorized", 401);
+  const sync = await syncSponsor({ force: true });
+  const audit = await runAudit();
+  return { sync, audit: { findings: audit.findings.length, actions: audit.actions } };
+});
+/** Vercel cron (vercel.json): index events, treasury alerts, audit. */
+on("GET", "/api/cron/tick", async (r) => {
+  const secret = process.env.CRON_SECRET;
+  if (secret && r.headers?.authorization !== `Bearer ${secret}`) throw bad("unauthorized", 401);
+  return { sync: await syncSponsor({ force: true }), treasury: await treasury({ notify: true }).then((t) => ({ runwayDays: t.runwayDays, alerts: t.alerts.length })), audit: await runAudit().then((a) => ({ findings: a.findings.length, actions: a.actions })) };
+});
 
 // ───────── verify a receipt (N4) ─────────
 on("POST", "/api/verify", async (r) => {

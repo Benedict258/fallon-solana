@@ -3,8 +3,7 @@ import { PublicKey, Transaction, TransactionInstruction, Keypair, ComputeBudgetP
 import nacl from "tweetnacl";
 import { createHmac } from "crypto";
 import {
-  toUnits, fromUnits, FUNDING_DELEGATION, initSubscriptionAuthorityIx, createRecurringDelegationIx, readSubscriptionAuthorityInitId,
-  subscriptionAuthorityPda, revokeDelegationIx, type CarePolicyInput, CONSENT_AGENT, CONSENT_SHARE, ata,
+  toUnits, fromUnits, type CarePolicyInput, type AgentPolicyInput, CONSENT_AGENT, CONSENT_SHARE, ata,
 } from "../sdk";
 import { chain, explorer } from "./env";
 
@@ -86,8 +85,6 @@ export const DEFAULT_POLICY = (nonce: number): CarePolicyInput => ({
 });
 
 // ───────── sponsor admin (the demo sponsor's key is server-held; label as demo) ─────────
-const DELEGATION_PER_PERIOD = toUnits(1000);
-const PERIOD = 30 * 86400;
 
 export async function ensureSponsorFunds() {
   const { env, conn, client, sponsor } = chain();
@@ -107,31 +104,6 @@ export async function ensureSponsorFunds() {
   return { topped: true, signature: sig };
 }
 
-const allowanceGate = () => {
-  if (!chain().env.allowanceEnabled) throw Object.assign(new Error("allowance module disabled (set FALLON_ENABLE_ALLOWANCE=1)"), { status: 501 });
-};
-export async function grantDelegation(amountPerPeriod = DELEGATION_PER_PERIOD) {
-  allowanceGate();
-  const { env, conn, client } = chain();
-  const auth = env.sponsorAuthority.publicKey;
-  const sa = subscriptionAuthorityPda(auth, client.mint);
-  const ixs: TransactionInstruction[] = [];
-  if (!(await conn.getAccountInfo(sa))) {
-    await sendIxs([await client.mintTestUsdc(env.agent.publicKey, auth, toUnits(1)), initSubscriptionAuthorityIx(auth, client.mint, env.agent.publicKey)], [env.sponsorAuthority]);
-  }
-  const initId = (await readSubscriptionAuthorityInitId(conn, sa))!;
-  const delegation = client.delegationOf(auth);
-  if (await conn.getAccountInfo(delegation)) ixs.push(revokeDelegationIx(auth, delegation));
-  ixs.push(createRecurringDelegationIx({ delegator: auth, mint: client.mint, delegatee: client.poolOf(client.sponsorOf(auth)), payer: env.agent.publicKey, nonce: 0n, amountPerPeriod, periodLengthS: BigInt(PERIOD), expiryTs: BigInt(Math.floor(Date.now() / 1000) + 365 * 86400), saInitId: initId }));
-  const sig = await sendIxs(ixs, [env.sponsorAuthority]);
-  return { delegation: delegation.toBase58(), amountPerPeriod: fromUnits(amountPerPeriod), signature: sig, explorer: explorer(sig) };
-}
-export async function revokeDelegation() {
-  allowanceGate();
-  const { env, client } = chain();
-  const sig = await sendIxs([revokeDelegationIx(env.sponsorAuthority.publicKey, client.delegationOf(env.sponsorAuthority.publicKey))], [env.sponsorAuthority]);
-  return { signature: sig, explorer: explorer(sig) };
-}
 export async function setClinicActive(clinic: string, active: boolean) {
   const { env, client } = chain();
   const sig = await sendIxs([await client.setClinicActive(env.sponsorAuthority.publicKey, new PublicKey(clinic), active)], [env.sponsorAuthority]);
@@ -151,7 +123,6 @@ export async function demoHeal() {
   if (!s) throw new Error("demo sponsor not initialised; run npm run seed");
   if (s.paused) out.unpause = await setPaused(false);
   for (const c of await client.listClinics(sponsor)) if (!c.active) out[`restore_${c.address}`] = await setClinicActive(c.address, true);
-  if (s.fundingMode === "delegation" && env.allowanceEnabled && (!s.budget.delegationActive || BigInt(s.budget.available) < toUnits(100))) out.delegation = await grantDelegation();
   out.funds = await ensureSponsorFunds();
   return out;
 }
@@ -168,4 +139,36 @@ export async function deposit(amount: bigint) {
   const auth = env.sponsorAuthority;
   const sig = await sendIxs([await client.mintTestUsdc(env.agent.publicKey, auth.publicKey, amount), await client.fund(auth.publicKey, sponsor, amount)], [auth]);
   return { signature: sig, explorer: explorer(sig) };
+}
+
+/** Demo sponsor sets the on-chain AgentPolicy (policy wallet). In production the sponsor signs this with its own wallet. */
+export async function setAgentPolicy(p: { perVisitUsd: number; dailyUsd: number; autoPayMaxUsd: number; categories: string[]; allowlist?: string[] }) {
+  const { env, client, sponsor } = chain();
+  const { serviceMask } = await import("../sdk");
+  const allow = p.allowlist ?? (await client.listClinics(sponsor)).slice(0, 8).map((c) => c.address);
+  const input: AgentPolicyInput = { perVisitCap: toUnits(p.perVisitUsd), dailyCap: toUnits(p.dailyUsd), autoPayMax: toUnits(p.autoPayMaxUsd), categories: serviceMask(...(p.categories as any)), allowlist: allow.map((a) => new PublicKey(a)) };
+  const sig = await sendIxs([await client.setAgentPolicy(env.sponsorAuthority.publicKey, input)], [env.sponsorAuthority]);
+  return { signature: sig, explorer: explorer(sig), agentPolicy: await client.fetchAgentPolicy(sponsor) };
+}
+/** Submit a sponsor-signed transaction (e.g. the treasury agent's top-up draft after the sponsor wallet signed it). */
+export async function submitSponsorSigned(b64: string) {
+  const { conn, client } = chain();
+  const tx = Transaction.from(Buffer.from(b64, "base64"));
+  if (!tx.instructions.every((i) => i.programId.equals(client.programId) || i.programId.equals(ComputeBudgetProgram.programId))) throw Object.assign(new Error("only care_pool instructions"), { status: 400 });
+  if (!tx.verifySignatures()) throw Object.assign(new Error("transaction is not fully signed"), { status: 400 });
+  const sig = await conn.sendRawTransaction(tx.serialize());
+  const bh = await conn.getLatestBlockhash("confirmed");
+  await conn.confirmTransaction({ signature: sig, ...bh }, "confirmed");
+  return { signature: sig, explorer: explorer(sig) };
+}
+/** Demo only: the server holds the demo sponsor key, so it can sign the treasury draft for the sponsor. */
+export async function signTopUpDraftAsDemoSponsor(b64: string) {
+  const { env } = chain();
+  const tx = Transaction.from(Buffer.from(b64, "base64"));
+  tx.recentBlockhash = (await chain().conn.getLatestBlockhash("confirmed")).blockhash;
+  // devnet: the demo sponsor first needs test-USDC in its wallet
+  const amount = tx.instructions.length ? undefined : undefined;
+  void amount;
+  tx.partialSign(env.sponsorAuthority);
+  return submitSponsorSigned(tx.serialize().toString("base64"));
 }

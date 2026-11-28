@@ -270,6 +270,26 @@ export class CarePoolClient {
   }
 
   /** Decodes PaymentReceipt events from the program's recent transactions (the chain is the index). */
+  private eventCache = new Map<string, { slot: number; blockTime: number | null; events: { name: string; data: any }[] }>();
+  /** All care_pool events in transactions touching `address` (newest first). Cached by signature. */
+  async listEvents(address: PublicKey, limit = 200) {
+    const parser = new EventParser(this.programId, new BorshCoder(this.program.idl as any));
+    const sigs = (await this.connection.getSignaturesForAddress(address, { limit }, "confirmed")).filter((x) => !x.err);
+    const todo = sigs.filter((x) => !this.eventCache.has(x.signature));
+    for (let i = 0; i < todo.length; i += 4) {
+      await Promise.all(todo.slice(i, i + 4).map(async ({ signature }) => {
+        for (let attempt = 0; ; attempt++) {
+          try {
+            const tx = await this.connection.getTransaction(signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
+            if (tx) this.eventCache.set(signature, { slot: tx.slot, blockTime: tx.blockTime ?? null, events: tx.meta?.logMessages ? [...parser.parseLogs(tx.meta.logMessages)].map((e) => ({ name: e.name, data: e.data })) : [] });
+            return;
+          } catch (e) { if (attempt >= 4) throw e; await new Promise((r) => setTimeout(r, 400 * 2 ** attempt)); }
+        }
+      }));
+    }
+    return sigs.filter((x) => this.eventCache.has(x.signature)).map((x) => ({ signature: x.signature, ...this.eventCache.get(x.signature)! }));
+  }
+
   /** Confirmed transactions never change, so parsed receipts (or "no receipt") are cached by signature. */
   private receiptCache = new Map<string, PaymentReceiptEvent[]>();
   async listPaymentReceipts(f: { sponsor?: string; clinic?: string; enrollment?: string; limit?: number } = {}): Promise<PaymentReceiptEvent[]> {

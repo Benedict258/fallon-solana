@@ -14,7 +14,9 @@ export async function startServer(port = Number(process.env.PORT ?? 8787)): Prom
     for await (const ch of req) raw += ch;
     let body: unknown = {};
     try { body = raw ? JSON.parse(raw) : {}; } catch { res.writeHead(400, { "content-type": "application/json" }).end('{"error":"invalid json"}'); return; }
-    const out = await handle({ method: req.method ?? "GET", path: url.pathname, query: Object.fromEntries(url.searchParams), body });
+    const out = await handle({ method: req.method ?? "GET", path: url.pathname, query: Object.fromEntries(url.searchParams), body, headers: req.headers as Record<string, string> });
+    const j: any = out.json;
+    if (j && typeof j === "object" && "__raw" in j) { res.writeHead(out.status, { "content-type": j.contentType, "content-disposition": `attachment; filename="${j.filename}"` }).end(j.__raw); return; }
     res.writeHead(out.status, { "content-type": "application/json" }).end(JSON.stringify(out.json, (_k, v) => (typeof v === "bigint" ? v.toString() : v)));
   });
   await new Promise<void>((r) => srv.listen(port, r));

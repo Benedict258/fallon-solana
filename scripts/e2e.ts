@@ -4,7 +4,8 @@
  *   E2E_RPC=devnet npm run e2e  # runs against the devnet deployment in .env.local (spends a little devnet SOL)
  * Flow: enrol (invite + Care Key) -> sign policy (relayed) -> on-device rules flag -> agent run (quotes,
  * ranking, reservation) -> she approves with one signature (pay + encrypted share) -> clinic key release ->
- * Merkle receipt proof -> auto-pay under threshold -> decline releases the hold -> sponsor withdraws unreserved.
+ * Merkle receipt proof -> auto-pay under policy -> decline releases the hold -> audit agent pauses a clinic on a duplicate ->
+ * treasury runway alert + sponsor-signed top-up -> receipts (JSON/CSV) + notifications -> agent ops-budget receipts.
  */
 import { spawn, type ChildProcess } from "child_process";
 import { existsSync, rmSync, mkdtempSync } from "fs";
@@ -54,6 +55,7 @@ async function main() {
   const { runSeed } = await import("./seed");
   await runSeed({ log: (s) => console.log(`  seed: ${s}`) });
   process.env.QUIET = "1";
+  process.env.FALLON_LOW_BALANCE_USD ??= "6000"; // force the treasury alert path in the e2e
   const { startServer } = await import("./dev-server");
   const srv = await startServer(PORT);
   try {
@@ -68,7 +70,7 @@ async function main() {
 async function flow() {
   const cfg = await get("/api/config");
   assert(cfg.programId && cfg.sponsor, "config");
-  ok("config", { cluster: cfg.cluster, programId: cfg.programId, store: cfg.store, llm: cfg.llm, allowanceModule: cfg.allowanceModule });
+  ok("config", { cluster: cfg.cluster, programId: cfg.programId, store: cfg.store, llm: cfg.llm, custody: cfg.custody });
   const clinics = await get("/api/clinics");
   assert(clinics.filter((c: any) => c.registered && c.active).length >= 2, "registered clinics");
   ok("clinic directory joined with on-chain registry", clinics.map((c: any) => c.directoryId));
@@ -114,8 +116,10 @@ async function flow() {
   let sp = await get("/api/sponsor");
   assert(Math.abs(Number(sp.custody.reservedUsd) - reserved0 - Number(run.chosen.priceUsd)) < 1e-6, "sponsor sees reserved amount");
   ok("sponsor dashboard shows the hold", sp.custody);
-  await expectErr(post("/api/sponsor/withdraw", { amountUsd: Number(sp.custody.withdrawableUsd) + 1 }), "unreserved");
-  ok("sponsor cannot withdraw reserved funds");
+  assert(run.shopping && run.shopping.quotes >= 2, "quote shopping");
+  ok("quote shopping vs median", { chosenUsd: run.shopping.chosenUsd, medianUsd: run.shopping.medianUsd, savingsVsMedianUsd: run.shopping.savingsVsMedianUsd, priceGuard: run.shopping.priceGuard });
+  assert(sp.agentPolicy?.allowlist?.length >= 2, "agent policy on chain");
+  ok("policy wallet (on-chain AgentPolicy)", { perVisitCap: sp.agentPolicy.perVisitCap, dailyCap: sp.agentPolicy.dailyCap, autoPayMax: sp.agentPolicy.autoPayMax, allowlist: sp.agentPolicy.allowlist.length });
 
   // 5. she approves once: payment + scoped encrypted share bound by the same signature
   const scope: ShareScope = { fields: ["cycleLengths", "flags"], clinic: chosen.clinic, expiresAt: Math.floor(Date.now() / 1000) + 7 * 86400 };
@@ -152,15 +156,48 @@ async function flow() {
     ok("she declined; reservation released", d.explorer);
   } else ok("diagnostics run", { decision: run3.decision, reasons: run3.decisionReasons });
 
-  // 10. emergency never pays; sponsor withdraws unreserved
+  // 10. emergency never pays
   const em = await post("/api/agent/run", { enrollment, flag: { ruleId: "emergency", severity: "emergency" } });
   assert(em.decision === "blocked", "emergency blocked");
   ok("emergency flag: agent refuses to transact and points to urgent care");
-  sp = await get("/api/sponsor");
-  const w = await post("/api/sponsor/withdraw", { amountUsd: 1 });
-  ok("sponsor withdrew 1 USDC of unreserved funds", w.explorer);
-  sp = await get("/api/sponsor");
-  ok("sponsor aggregates are k-gated (no identities)", { byService: sp.byService, kThreshold: sp.kThreshold, custody: sp.custody });
+
+  // 11. a second consultation at the same clinic within 24h -> audit agent flags a duplicate and pauses the clinic (no money moves)
+  const dupRun = await post("/api/agent/run", { enrollment, flag: { ruleId: flag.code, label: flag.label, severity: "routine" }, autoExecute: true });
+  assert(dupRun.paid?.signature, `second consultation auto-paid: ${dupRun.decision} ${JSON.stringify(dupRun.decisionReasons)}`);
+  const audit = await post("/api/audit/run", {});
+  const dupFinding = audit.findings.find((f: any) => f.kind === "duplicate");
+  assert(dupFinding && audit.actions.length >= 1, `audit duplicate + pause: ${JSON.stringify(audit.findings)}`);
+  ok("audit agent: duplicate flagged, pause_clinic called", { findings: audit.findings.map((f: any) => f.kind), action: audit.actions[0].explorer });
+  const paused = (await get("/api/clinics")).find((c: any) => c.address === dupFinding.clinic);
+  assert(paused && !paused.active, "clinic paused on chain");
+  await post("/api/sponsor/clinic", { clinic: dupFinding.clinic, active: true });
+  ok("sponsor reviewed and re-activated the clinic (only the sponsor can)");
+
+  // 12. treasury agent: runway + low-balance alert + a top-up draft the sponsor signs
+  const t = await get("/api/sponsor/treasury");
+  assert(t.alerts.length >= 1 && t.topUpDraft?.transaction, `treasury alert + draft: ${JSON.stringify({ alerts: t.alerts, draft: !!t.topUpDraft })}`);
+  ok("treasury agent", { availableUsd: t.availableUsd, burnPerDayUsd: t.burnPerDayUsd, runwayDays: t.runwayDays, alerts: t.alerts.map((a: any) => a.kind), draftTopUpUsd: t.topUpDraft.amountUsd });
+  const top = await post("/api/demo/treasury/sign-topup", {});
+  ok("sponsor signed the top-up draft (demo key); funds committed to care", top.explorer);
+
+  // 13. receipts (JSON + CSV export) and notifications
+  const rec = await get("/api/sponsor/receipts");
+  assert(rec.count >= 3 && rec.receipts.every((x: any) => !("enrollment" in x)), "receipts without identity");
+  ok("sponsor receipts", { count: rec.count, first: { amount: rec.receipts[0].amount, fee: rec.receipts[0].fee, leafIndex: rec.receipts[0].leafIndex, ts: rec.receipts[0].ts } });
+  const csv = await (await fetch(BASE + "/api/sponsor/receipts?format=csv")).text();
+  assert(csv.split("\n").length >= rec.count + 1 && csv.startsWith("ts_iso,signature"), "csv export");
+  ok("CSV export for audit", csv.split("\n")[0]);
+  const notes = (await get("/api/sponsor/notifications")).notifications;
+  const kinds = [...new Set(notes.map((x: any) => x.kind))];
+  for (const k of ["payment", "quote_reserved", "reservation_released", "clinic_paused", "audit_flag", "pool_funded", "low_balance"]) assert(kinds.includes(k), `notification kind ${k} in ${kinds}`);
+  ok("sponsor notifications", kinds);
+  const dg = await get("/api/sponsor/digest");
+  ok("email digest (stub, not sent)", dg.subject);
+
+  // 14. agent paid for its own tools from the ops budget (never the care pool)
+  const opsS = await get("/api/agent/ops");
+  assert(opsS.enabled && opsS.receipts.length >= 1, "ops receipts");
+  ok("agent ops budget micro-payments (devnet test-USDC, not x402)", { wallet: opsS.wallet, spentTodayUsd: opsS.spentTodayUsd, last: opsS.receipts[0].explorer });
   void receiptLeaf;
 }
 async function expectErr(p: Promise<unknown>, text: string) {

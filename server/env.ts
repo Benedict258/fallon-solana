@@ -24,8 +24,6 @@ export interface ServerEnv {
   supabaseUrl?: string;
   supabaseServiceKey?: string;
   pollarPublishableKey?: string;
-  /** Optional module: sponsor budget via Solana Subscriptions allowance (off by default; vault is the default custody). */
-  allowanceEnabled: boolean;
 }
 
 let cached: ServerEnv | null = null;
@@ -49,7 +47,6 @@ export function serverEnv(): ServerEnv {
     supabaseUrl: opt(e.SUPABASE_URL),
     supabaseServiceKey: opt(e.SUPABASE_SERVICE_ROLE_KEY),
     pollarPublishableKey: opt(e.POLLAR_PUBLISHABLE_KEY) ?? opt(e.VITE_POLLAR_API_KEY),
-    allowanceEnabled: e.FALLON_ENABLE_ALLOWANCE === "1" || e.FALLON_ENABLE_ALLOWANCE === "true",
   };
   return cached;
 }
