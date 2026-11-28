@@ -206,6 +206,11 @@ on("GET", "/api/sponsor", async () => {
 });
 on("POST", "/api/sponsor/clinic", async (r) => ops.setClinicActive(String(r.body?.clinic), !!r.body?.active));
 on("POST", "/api/sponsor/pause", async (r) => ops.setPaused(!!r.body?.paused));
+on("POST", "/api/demo/topup", async (r) => {
+  const usd = Number(r.body?.amountUsd ?? 25);
+  if (!(usd >= 1 && usd <= 100)) throw bad("amountUsd must be 1–100 for the public demo top-up");
+  return { ...(await ops.deposit(toUnits(usd))), demo: true, note: "Demo top-up with devnet test-USDC. Funds are committed to care: nothing can be withdrawn." };
+});
 on("POST", "/api/sponsor/deposit", async (r) => ops.deposit(toUnits(Number(r.body?.amountUsd ?? 0))));
 on("POST", "/api/demo/heal", async () => ops.demoHeal());
 on("POST", "/api/demo/carekey", async () => ops.newDemoCareKey()); // convenience for scripts; browsers generate their own

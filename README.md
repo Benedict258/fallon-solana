@@ -235,3 +235,19 @@ The repo is laid out as: `programs/care_pool` (Anchor), `sdk/` (TS client, PDAs,
 ## 10. Business model
 
 The sponsor pays for care; Fallon earns a protocol fee on each clinic payment, capped on-chain at 5% (2% in the demo). Sponsors buy runway visibility, audit and receipts. Members pay nothing and need no crypto.
+
+## Frontend (Lovable design, Vite SPA in `app/`)
+
+Same origin as `/api`. Plum and white, EB Garamond + Inter, glass cards, reduced motion respected.
+All screens call the real API and sign with the real Care Key SDK (`sdk/quote.ts`, `sdk/share.ts`); nothing is mocked.
+
+| Route | Screen |
+|---|---|
+| `/` | Landing (buttons route to the screens below) |
+| `/demo` | Guided Zara walkthrough with a step bar (join → limits → pattern → options → approve/pay → rate → sponsor receipt) |
+| `/app/join`, `/app/limits`, `/app`, `/app/log`, `/app/pattern`, `/app/options`, `/app/booked`, `/app/rate`, `/app/history` | Zara (W-02…W-12). No crypto words. |
+| `/sponsor`, `/sponsor/receipts`, `/sponsor/clinics`, `/sponsor/impact` | Sponsor console: live Realtime notifications, Top up, Pause; no withdraw; k-gated |
+| `/verify?sig=` | Public receipt check |
+| `/sign-in` | Role picker |
+
+Top up uses the public, capped demo route `POST /api/demo/topup` (US$1–100, rate-limited, daily cap). Pause needs the presenter key, typed in at runtime, kept in sessionStorage and sent only as a same-origin header; it is never bundled.

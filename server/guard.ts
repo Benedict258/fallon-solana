@@ -44,6 +44,8 @@ export const RULES: Record<string, Rule> = {
   "POST /api/sponsor/deposit": { cls: "admin", perIpPerHour: 10, spends: true, admin: true },
   "POST /api/sponsor/agent-policy": { cls: "admin", perIpPerHour: 10, spends: true, admin: true },
   "POST /api/sponsor/care-limits": { cls: "admin", perIpPerHour: 10, spends: true, admin: true },
+  // Public demo top-up (no admin token): small, capped, rate-limited; adds test-USDC to the pool (funds committed to care).
+  "POST /api/demo/topup": { cls: "demo_topup", perIpPerHour: 6, dailyCapEnv: "FALLON_DAILY_DEMO_TOPUP_CAP", dailyCapDefault: 40, spends: true },
   "POST /api/demo/treasury/sign-topup": { cls: "admin", perIpPerHour: 10, spends: true, admin: true },
   "POST /api/demo/heal": { cls: "admin", perIpPerHour: 10, spends: true, admin: true },
 };
@@ -95,7 +97,7 @@ export async function guard(method: string, pattern: string, headers: Record<str
     const cap = num(rule.dailyCapEnv, rule.dailyCapDefault!);
     const d = daily.get(rule.cls);
     const n = d?.day === day ? d.n : 0;
-    if (n >= cap) throw err(429, "daily_cap", `The demo has reached today's limit of ${cap} ${rule.cls === "enrol" ? "enrolments" : "agent runs"}. It resets at 00:00 UTC.`, { limit: cap, window: "1d (UTC)" });
+    if (n >= cap) throw err(429, "daily_cap", `The demo has reached today's limit of ${cap} ${rule.cls === "enrol" ? "enrolments" : rule.cls === "demo_topup" ? "demo top-ups" : "agent runs"}. It resets at 00:00 UTC.`, { limit: cap, window: "1d (UTC)" });
     daily.set(rule.cls, { day, n: n + 1 });
   }
   if (rule.spends) {
