@@ -183,6 +183,8 @@ export async function walletFaucet(b: any) {
   const ixs: TransactionInstruction[] = [];
   const lamports = await conn.getBalance(w);
   let solSent = 0;
+  // Keep a reserve on the agent (it pays every relay fee); below it, point people to the public devnet faucet.
+  if (lamports / 1e9 < POOL_RULES.solDripBelow && (await conn.getBalance(env.agent.publicKey)) / 1e9 < 0.3) throw bad("Fallon's devnet SOL drip is empty right now. Get free devnet SOL at https://faucet.solana.com, then try again.", 503);
   if (lamports / 1e9 < POOL_RULES.solDripBelow) { solSent = POOL_RULES.solDrip; ixs.push(SystemProgram.transfer({ fromPubkey: env.agent.publicKey, toPubkey: w, lamports: Math.round(solSent * 1e9) })); }
   if (usd > 0) ixs.push(await client.mintTestUsdc(env.agent.publicKey, w, toUnits(usd)));
   if (!ixs.length) return { skipped: true };
