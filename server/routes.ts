@@ -2,6 +2,7 @@
  * Fallon HTTP API (framework-agnostic). Mounted by api/[...path].ts on Vercel and by
  * scripts/dev-server.ts locally. See README "API" for the contract.
  */
+import * as C from "./console";
 import { sweepExpiredReservations } from "./agent/sweeper";
 import { publicReceipt, serviceAggregates } from "./indexer";
 import { PublicKey } from "@solana/web3.js";
@@ -240,6 +241,23 @@ on("POST", "/api/webhooks/helius", async (r) => {
   return { sync, audit: { findings: audit.findings.length, actions: audit.actions } };
 });
 /** Vercel cron (vercel.json): index events, treasury alerts, audit. */
+// ───────── console: partner, clinic onboarding, sponsor setup, impact, her views, role lookup ─────────
+on("GET", "/api/me", async (r) => C.me({ email: r.query.email, wallet: r.query.wallet }));
+on("POST", "/api/partner/invites", async (r) => C.createInvites(r.body ?? {}));
+on("GET", "/api/partner/invites", async () => C.listInvites());
+on("POST", "/api/partner/invites/:code/revoke", async (_r, p) => C.revokeInvite(p.code));
+on("GET", "/api/partner/cohort", async () => C.cohortStats());
+on("POST", "/api/clinic/register", async (r) => C.registerClinicApplication(r.body));
+on("GET", "/api/clinic-applications", async () => ({ applications: await C.listClinicApplications() }));
+on("POST", "/api/clinic/:id/rules", async (r, p) => C.setClinicRules(p.id, r.body));
+on("GET", "/api/clinic/:id/rules", async (_r, p) => ({ rules: await C.getClinicRules(p.id) }));
+on("POST", "/api/sponsor/setup", async (r) => C.sponsorSetup(r.body, ops));
+on("GET", "/api/sponsor/profile", async () => ({ profile: await C.getSponsorProfile() }));
+on("POST", "/api/sponsor/clinic/approve", async (r) => C.approveClinic(r.body));
+on("GET", "/api/sponsor/impact", async (r) => C.impact({ from: r.query.from, to: r.query.to }));
+on("GET", "/api/enrollment/:address/receipts", async (_r, p) => C.herReceipts(new PublicKey(p.address).toBase58()));
+on("GET", "/api/enrollment/:address/shares", async (_r, p) => C.herShares(new PublicKey(p.address).toBase58()));
+
 on("POST", "/api/reservations/sweep", async () => sweepExpiredReservations());
 
 on("GET", "/api/cron/tick", async (r) => {

@@ -198,6 +198,60 @@ async function flow() {
   const opsS = await get("/api/agent/ops");
   assert(opsS.enabled && opsS.receipts.length >= 1, "ops receipts");
   ok("agent ops budget micro-payments (devnet test-USDC, not x402)", { wallet: opsS.wallet, spentTodayUsd: opsS.spentTodayUsd, last: opsS.receipts[0].explorer });
+
+  // 15. partner invites in the human format (single-use, revocable), demo card code, legacy format still works
+  const inv = (await post("/api/partner/invites", { count: 2, prefix: "RVB", label: "e2e" })).invites;
+  assert(/^RVB-[A-Z0-9]{4}-\d{2}$/.test(inv[0].code), `human invite format ${inv[0].code}`);
+  const ck2 = new PublicKey(nacl.sign.keyPair().publicKey).toBase58();
+  const red2 = await post("/api/enroll/redeem", { code: ` ${inv[0].code.toLowerCase()} `, careKey: ck2 });
+  await expectErr(post("/api/enroll/redeem", { code: inv[0].code, careKey: new PublicKey(nacl.sign.keyPair().publicKey).toBase58() }), "already used");
+  await post(`/api/partner/invites/${inv[1].code}/revoke`, {});
+  await expectErr(post("/api/enroll/redeem", { code: inv[1].code, careKey: new PublicKey(nacl.sign.keyPair().publicKey).toBase58() }), "revoked");
+  await expectErr(post("/api/enroll/redeem", { code: "RVB-AAAA-11", careKey: new PublicKey(nacl.sign.keyPair().publicKey).toBase58() }), "invalid invite");
+  const demoCard = await post("/api/enroll/redeem", { code: "RVB-7K3Q-22", careKey: new PublicKey(nacl.sign.keyPair().publicKey).toBase58() });
+  assert(demoCard.enrollment, "demo card code");
+  ok("human invite codes: redeem (case/space-insensitive), single use, revoke, checksum, demo card", { code: inv[0].code, enrollment: red2.enrollment });
+  const cohort = await get("/api/partner/cohort");
+  assert(cohort.kThreshold === 5 && cohort.invites.redeemed === "<5", "cohort k-gated");
+  ok("partner cohort stats are k-gated", { invites: cohort.invites, enrolments: cohort.enrolments, visitsPaid: cohort.visitsPaid });
+
+  // 16. her own receipts and active shares
+  const mine = await get(`/api/enrollment/${enrollment}/receipts`);
+  assert(mine.receipts.length >= 2 && mine.receipts.every((x: any) => x.service), "her receipts");
+  const shares = await get(`/api/enrollment/${enrollment}/shares`);
+  assert(shares.shares.some((x: any) => x.released && x.fields.length), "her shares");
+  ok("her receipts and data shares", { receipts: mine.receipts.length, shares: shares.shares.map((x: any) => ({ fields: x.fields, active: x.active })) });
+
+  // 17. sponsor receipts/exports never show the care category per row; only k>=5 aggregates
+  assert(rec.receipts.every((x: any) => !("service" in x)) && !csv.split("\n")[0].includes("service"), "no per-row category");
+  ok("care category only in aggregates of 5+", rec.categories);
+  const imp = await get(`/api/sponsor/impact?from=${new Date(Date.now() - 86400e3).toISOString()}&to=${new Date(Date.now() + 60e3).toISOString()}`);
+  const impEmpty = await get(`/api/sponsor/impact?from=2020-01-01&to=2020-02-01`);
+  assert(impEmpty.visitsPaid === "<5" && impEmpty.paidUsd === null, "impact period filter");
+  ok("impact report with period filter (k-gated)", { last24h: { visitsPaid: imp.visitsPaid, paidUsd: imp.paidUsd }, jan2020: impEmpty.visitsPaid });
+
+  // 18. sponsor setup with "visits per member per quarter" (agent-enforced)
+  await post("/api/sponsor/setup", { programName: "Demo Campus Health Fund", intermediaryName: "Campus Health Office", contactEmail: "fund@campus.example", visitsPerMemberPerQuarter: 1 });
+  const capped = await post("/api/agent/run", { enrollment, flag: { ruleId: "follow_up", label: "follow-up visit", severity: "routine" } });
+  assert(capped.decision === "blocked" && capped.decisionReasons.some((r: string) => r.includes("quarterly visit limit")), `quarter rule: ${capped.decision} ${capped.decisionReasons}`);
+  await post("/api/sponsor/setup", { visitsPerMemberPerQuarter: null });
+  ok("sponsor rule: visits per member per quarter blocks the agent", capped.decisionReasons.find((r: string) => r.includes("quarterly")));
+
+  // 19. clinic self-registration -> quote rules -> sponsor approval (on-chain register + allowlist) -> agent uses it
+  const reg = await post("/api/clinic/register", { name: "Sunrise Family Clinic", city: "Minna", country: "NG", services: ["consultation", "follow_up"], listPrices: { consultation: [6, 12] }, contactEmail: "desk@sunrise.example" });
+  await post(`/api/clinic/${reg.id}/rules`, { prices: { consultation: 7 }, autoQuote: true, slotLeadHours: 4 });
+  const appr = await post("/api/sponsor/clinic/approve", { id: reg.id });
+  assert(appr.clinic && appr.allowlist.added, `approve: ${JSON.stringify(appr)}`);
+  const run4 = await post("/api/agent/run", { enrollment, flag: { ruleId: "long_cycles", label: "check-up", severity: "routine" }, service: "consultation" });
+  const sun = run4.candidates.find((c: any) => c.clinic.directoryId === reg.id);
+  assert(sun && sun.priceUsd === 7, `new clinic quoted with its rules: ${JSON.stringify(run4.candidates.map((c: any) => [c.clinic.directoryId, c.priceUsd]))}`);
+  if (run4.chosen?.quote && run4.reservation) await post("/api/agent/decline", { enrollment, nonce: run4.chosen.quote.nonce });
+  ok("clinic onboarding: register, quote rules, sponsor approval, agent quotes it", { clinic: appr.clinic, register: appr.register, quotedUsd: sun.priceUsd, decision: run4.decision });
+
+  // 20. role lookup at sign-in
+  const roles = await Promise.all([get("/api/me?email=desk@sunrise.example"), get("/api/me?email=fund@campus.example"), get(`/api/me?wallet=${cfg.intermediary}`), get("/api/me?email=someone@example.com")]);
+  assert(roles.map((r: any) => r.primary).join() === "clinic,sponsor,partner,member", `roles ${roles.map((r: any) => r.primary)}`);
+  ok("role lookup at sign-in", roles.map((r: any) => r.primary));
   void receiptLeaf;
 }
 async function expectErr(p: Promise<unknown>, text: string) {

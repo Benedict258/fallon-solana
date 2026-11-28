@@ -3,6 +3,7 @@ import { sha256 } from "@noble/hashes/sha256";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { chain } from "../env";
 import { SeededClinicSource } from "./seeded";
+import { getStore } from "../store";
 import { SimulatedClinicQuotes } from "./simulator";
 import type { ClinicSource, DirectoryEntry, QuoteProvider } from "./types";
 export * from "./types";
@@ -14,8 +15,32 @@ export function clinicBoxKey(quoteKey: Keypair) {
 
 let source: ClinicSource | null = null;
 let quotes: QuoteProvider | null = null;
+/** Seeded directory + clinics approved through the console, with each clinic's own quote rules applied. */
+class ConsoleAwareSource implements ClinicSource {
+  name = "seeded+console";
+  private seeded = new SeededClinicSource();
+  async list(): Promise<DirectoryEntry[]> {
+    const { env } = chain();
+    const store = getStore();
+    const apps = (await store.listDocs<any>("clinic_application").catch(() => [])).filter((a) => a.status === "approved");
+    const extra: DirectoryEntry[] = apps.map((a) => {
+      if (!env.clinicKeys[a.id]) env.clinicKeys[a.id] = Keypair.fromSecretKey(Buffer.from(a.quoteSecret, "base64")); // simulated clinic key (demo)
+      return { id: a.id, name: a.name, city: a.city, country: a.country, lat: a.lat ?? DEFAULT_LAT, lng: a.lng ?? DEFAULT_LNG, languages: a.languages, services: a.services, listPrices: a.listPrices ?? {}, source: "seeded" as const, sourceUrl: a.sourceUrl };
+    });
+    const all = [...(await this.seeded.list()), ...extra];
+    const out: DirectoryEntry[] = [];
+    for (const e of all) {
+      const rules = await store.getDoc<any>("clinic_rules", e.id).catch(() => null);
+      if (rules?.autoQuote === false) continue; // clinic paused auto-quoting
+      out.push(rules ? { ...e, basePrice: { ...(e.basePrice ?? {}), ...rules.prices }, slotLeadHours: rules.slotLeadHours ?? e.slotLeadHours } : e);
+    }
+    return out;
+  }
+}
+// Demo location (the seeded clinics' city) for console-registered clinics without coordinates.
+const DEFAULT_LAT = 9.6139, DEFAULT_LNG = 6.5569;
 export function clinicSource(): ClinicSource {
-  return (source ??= new SeededClinicSource());
+  return (source ??= new ConsoleAwareSource());
 }
 export function quoteProvider(): QuoteProvider {
   const { env } = chain();

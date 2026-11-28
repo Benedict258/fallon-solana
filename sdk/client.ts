@@ -266,6 +266,8 @@ export class CarePoolClient {
   }
   /** Known clinic PDAs (from the server's directory). Used when getProgramAccounts is rate-limited. */
   clinicHints: PublicKey[] = [];
+  /** Drop cached clinic lists (call after register/pause/activate). */
+  invalidateClinics() { this.clinicsCache.clear(); }
   private clinicsCache = new Map<string, { at: number; rows: ClinicView[] }>();
   async listClinics(sponsor: PublicKey, o: { fresh?: boolean } = {}): Promise<ClinicView[]> {
     const key = sponsor.toBase58();

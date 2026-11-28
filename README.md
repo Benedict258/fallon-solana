@@ -6,7 +6,7 @@ The sponsor sees a receipt for every payment, but **never her identity or health
 
 - **Network:** Solana devnet
 - **Program ID:** `4djmQv592wKWandFK9RVigg43yo8h1MBQn3dTMPDdo2A` (`care_pool`, Anchor 1.2)
-- **Tests:** 26 Anchor tests pass on a local validator. The 26-step end-to-end run passes on a local validator and on devnet ([docs/e2e-devnet.log](docs/e2e-devnet.log)).
+- **Tests:** 26 Anchor tests pass on a local validator. The end-to-end script (34 steps) passes on a local validator. An earlier 26-step version passed on devnet ([docs/e2e-devnet.log](docs/e2e-devnet.log)).
 - **Money:** devnet **test-USDC** (a mint we control). It has no value.
 
 > Fallon is not a diagnosis tool. Cycle flags come from simple on-device rules and only suggest seeing a clinician. If an emergency flag is raised, the agent refuses to transact and points to urgent care.
@@ -59,7 +59,7 @@ The Care Navigator runs a fixed tool pipeline. Every step is logged in a trace r
 ## 4. Receipts and notifications (sponsor)
 
 - **On-chain events:** `PoolFunded`, `PoolPaused`, `AgentPolicySet`, `QuoteReserved`, `ReservationReleased {reason: 0 paid, 1 expired, 2 declined via agent, 3 declined by her}`, `PaymentReceipt`, `ClinicPaused`. All carry `ts`.
-- **Receipt record** (`GET /api/sponsor/receipts`, `?format=csv`): tx signature, clinic, service category, amount, fee, net, fee bps, user-approved flag, Merkle leaf and index, receipts root, decision digest and explorer link. It contains **no identity, enrolment address or health data**.
+- **Receipt record** (`GET /api/sponsor/receipts`, `?format=csv`): tx signature, clinic, amount, fee, net, fee bps, user-approved flag, Merkle leaf and index, receipts root, decision digest and explorer link. It contains **no identity, enrolment address or health data**, and **no per-row care category**: categories appear only in aggregates of 5 or more payments (`categories` in the JSON, `/sponsor/impact`, `/partner/cohort`).
 - **Merkle receipts:** each payment appends a leaf to a depth-16 tree whose root is stored on the sponsor account. `POST /api/verify` returns an inclusion proof.
 - **Notifications** (`GET /api/sponsor/notifications`): rows in `sponsor_notifications` (Supabase Realtime publication in `supabase/schema.sql`), built by the indexer from events plus treasury and audit alerts. Kinds: `payment`, `quote_reserved`, `reservation_released`, `pool_funded`, `pool_paused`, `agent_policy_set`, `clinic_paused`, `audit_flag`, `low_balance`, `runway`.
 - **Email digest:** `GET /api/sponsor/digest` builds the text. It is a **stub**: `sent: false`, nothing is emailed.
@@ -91,6 +91,10 @@ The Care Navigator runs a fixed tool pipeline. Every step is logged in a trace r
 | Email digest | **Stub** (`sent: false`) |
 | Supabase Realtime | Schema and publication written; **not deployed** |
 | Pollar login | Wired in the UI. Its config fetch is blocked by CORS from localhost (the app origin must be allow-listed in the Pollar dashboard). **Not verified end-to-end** |
+| Visits per member per quarter (sponsor rule) | **Agent-enforced (off-chain, deterministic)** from on-chain receipts for her enrolment. Her on-chain enrolment cap (`max_visits_per_period`) still applies. Moving the quarterly rule into `AgentPolicy` needs a program upgrade, which is deferred because devnet SOL is short |
+| Console records (invites, clinic applications, quote rules, sponsor profile, roles) | **Implemented** in the store (`console_docs` table for Supabase). With the memory store they reset when a serverless instance restarts |
+| Self-registered clinics | Registered on-chain by the sponsor's approval. Their quote key is **generated and held by the server (simulated clinic)** |
+| Console auth | **None in the demo**: console and sponsor endpoints are open. `GET /me` is for UI routing, not access control |
 | Subscriptions / token-delegation funding | **Roadmap only**: rejected on-chain (`InvalidPolicy`) in this version |
 
 ## 7. Threat model (summary)
@@ -106,7 +110,7 @@ The Care Navigator runs a fixed tool pipeline. Every step is logged in a trace r
 | Tools draining care funds | The ops wallet is separate; the code refuses the vault as a source; the program has no tool-payment path. |
 | LLM manipulation / prompt injection | The LLM has no tools and no money authority. It receives computed facts and returns text. |
 | Server compromise (demo) | The demo sponsor key and clinic quote keys live on the server. Production moves sponsor signing to the sponsor's wallet and quote keys to clinics. |
-| Public RPC limits | Per-signature caches, exponential backoff, throttled sync. Use a dedicated RPC (Helius) in production. |
+| Public RPC limits | Per-signature caches, exponential backoff, a time budget per scan (partial results instead of errors), and a `getMultipleAccounts` fallback for clinics when `getProgramAccounts` is throttled. The public devnet RPC throttles Vercel's shared IPs heavily, so set `SOLANA_RPC` to a dedicated endpoint (for example Helius) for the hosted demo. |
 
 ## 8. API
 
@@ -145,6 +149,15 @@ Base URL: `/api`. Request and response bodies are JSON. Amounts are in base unit
 | `POST /verify` | Merkle inclusion proof for a receipt |
 | `POST /webhooks/helius` | Webhook sync and audit trigger (`Authorization: $FALLON_WEBHOOK_SECRET`) |
 | `GET /cron/tick` | Sweep, sync, treasury and audit (`Authorization: Bearer $CRON_SECRET`) |
+| `GET /me?email=&wallet=` | Role lookup at sign-in (`member` / `sponsor` / `clinic` / `partner`) for UI routing. Members stay anonymous to the program |
+| `POST /partner/invites` · `GET /partner/invites` · `POST /partner/invites/:code/revoke` | Partner invites in the human format `RVB-7K3Q-22` (3-letter prefix, 4 chars, 2-digit HMAC check), single use and revocable. Legacy `CARE-<n>-<hex>` codes still work. Demo card codes (`FALLON_DEMO_INVITES`, default `RVB-7K3Q-22`) are reusable |
+| `GET /partner/cohort` | k-gated cohort totals (invites, enrolments, visits, categories); counts under 5 show as `<5` |
+| `POST /clinic/register` · `GET /clinic-applications` | Clinic self-onboarding (pending until a sponsor approves) |
+| `POST /clinic/:id/rules` · `GET /clinic/:id/rules` | Clinic auto-quote rules (price per service, lead time, auto-quote on or off) used when signing quotes |
+| `POST /sponsor/setup` · `GET /sponsor/profile` | Sponsor first-time setup: programme name, intermediary, contact, **visits per member per quarter**, optional agent policy and first deposit |
+| `POST /sponsor/clinic/approve` | Approve an application: register on-chain (simulated attestation) and add to the agent allowlist |
+| `GET /sponsor/impact?from=&to=` | Period-filtered, k-gated impact report |
+| `GET /enrollment/:address/receipts` · `GET /enrollment/:address/shares` | Her receipts (from on-chain events) and her data shares (active, released, revoked) |
 | `POST /demo/heal` · `POST /demo/carekey` | Demo helpers |
 
 ## 9. Run it
@@ -154,7 +167,7 @@ Prerequisites: Node 20+, Rust, Solana CLI 2.x, Anchor 1.2.
 ```bash
 npm install && npm --prefix app install
 anchor build && npm test                 # 26 program tests on a local validator
-npm run e2e                              # boots solana-test-validator, seeds, runs 26 steps
+npm run e2e                              # boots solana-test-validator, seeds, runs 34 steps
 E2E_RPC=devnet npm run e2e               # same against devnet using .env.local
 
 # devnet: seed (idempotent) then run API + app

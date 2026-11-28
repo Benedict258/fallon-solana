@@ -3,6 +3,7 @@
  * Tools are fixed functions (spec §2.2). There is no LLM in the money path: destinations come
  * from the on-chain registry, amounts from clinic-signed quotes, decisions from code.
  */
+import { quarterBlocker } from "../console";
 import { PublicKey, Transaction, ComputeBudgetProgram } from "@solana/web3.js";
 import nacl from "tweetnacl";
 import {
@@ -135,6 +136,8 @@ export async function runNavigator(input: RunInput) {
 
   const { enrollment, sponsor, agentPolicy } = await trace.run("read_policy", () => readPolicy(input.enrollment), (r) => `status=${r.enrollment.status} next_nonce=${r.enrollment.nextNonce} budget=${fromUnits(r.sponsor.budget.available)}`);
   const pre = policyBlockers(enrollment, sponsor);
+  const qb = await quarterBlocker(enrollment.address).catch(() => null); // sponsor rule: visits per member per quarter (agent-enforced)
+  if (qb) pre.push(qb);
   const loc = input.location ?? DEFAULT_LOCATION;
   const maxKm = input.preferences?.maxDistanceKm ?? 25;
 
@@ -313,6 +316,8 @@ export async function payWithApproval(o: { quote: SignedQuote; approval: SignedA
   const apb = agentPolicyBlockers(agentPolicy, BigInt(o.quote.amount), o.quote.service, o.quote.clinic);
   if (apb.length) throw Object.assign(new Error(apb.join("; ")), { status: 409 });
   const blockers = policyBlockers(enrollment, held0?.quoteHash === quoteHash(o.quote) ? { ...sponsor, paused: false, available: (BigInt(sponsor.available) + BigInt(held0.amount)).toString() } : sponsor, BigInt(o.quote.amount));
+  const qb = await quarterBlocker(o.quote.enrollment).catch(() => null);
+  if (qb) blockers.push(qb);
   if (blockers.length) throw Object.assign(new Error(blockers.join("; ")), { status: 409 });
   const chosenHash = quoteHash(o.quote);
   const digest = decisionDigest(RANKING_VERSION, o.shortlistHashes?.length ? o.shortlistHashes : [chosenHash], chosenHash);

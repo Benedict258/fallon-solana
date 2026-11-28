@@ -17,6 +17,7 @@ export async function sendIxs(ixs: TransactionInstruction[], signers: Keypair[])
   const sig = await conn.sendRawTransaction(tx.serialize());
   const c = await conn.confirmTransaction({ signature: sig, ...bh }, "confirmed");
   if (c.value.err) throw new Error(`tx failed ${JSON.stringify(c.value.err)}`);
+  chain().client.invalidateClinics(); // clinic registry may have changed
   return sig;
 }
 
@@ -32,7 +33,9 @@ export function checkInvite(code: string) {
 
 /** Intermediary vouches for the presented Care Key; the agent relays and pays rent (she needs no SOL). */
 export async function redeemInvite(code: string, careKey: string) {
-  if (!checkInvite(code)) throw Object.assign(new Error("invalid invite code"), { status: 400 });
+  const { inviteProblem, markInviteRedeemed } = await import("./console");
+  const problem = await inviteProblem(code, checkInvite);
+  if (problem) throw Object.assign(new Error(problem), { status: 400 });
   const { env, client, sponsor } = chain();
   const ck = new PublicKey(careKey);
   const enrollment = client.enrollmentOf(sponsor, ck);
@@ -40,6 +43,7 @@ export async function redeemInvite(code: string, careKey: string) {
   if (existing) return { enrollment: enrollment.toBase58(), already: true };
   const ix = await client.enroll(env.agent.publicKey, env.intermediary.publicKey, sponsor, ck, Math.floor(Date.now() / 1000) + 180 * 86400);
   const sig = await sendIxs([ix], [env.intermediary]);
+  await markInviteRedeemed(code);
   return { enrollment: enrollment.toBase58(), signature: sig, explorer: explorer(sig) };
 }
 
@@ -145,7 +149,7 @@ export async function deposit(amount: bigint) {
 export async function setAgentPolicy(p: { perVisitUsd: number; dailyUsd: number; autoPayMaxUsd: number; categories: string[]; allowlist?: string[] }) {
   const { env, client, sponsor } = chain();
   const { serviceMask } = await import("../sdk");
-  const allow = p.allowlist ?? (await client.listClinics(sponsor)).slice(0, 8).map((c) => c.address);
+  const allow = p.allowlist ?? (await client.listClinics(sponsor, { fresh: true })).slice(0, 8).map((c) => c.address);
   const input: AgentPolicyInput = { perVisitCap: toUnits(p.perVisitUsd), dailyCap: toUnits(p.dailyUsd), autoPayMax: toUnits(p.autoPayMaxUsd), categories: serviceMask(...(p.categories as any)), allowlist: allow.map((a) => new PublicKey(a)) };
   const sig = await sendIxs([await client.setAgentPolicy(env.sponsorAuthority.publicKey, input)], [env.sponsorAuthority]);
   return { signature: sig, explorer: explorer(sig), agentPolicy: await client.fetchAgentPolicy(sponsor) };

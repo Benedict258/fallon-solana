@@ -92,7 +92,7 @@ export async function runSeed(opts: { log?: (s: string) => void } = {}) {
   }
 
   const payouts: Record<string, string> = process.env.FALLON_CLINIC_PAYOUTS ? JSON.parse(process.env.FALLON_CLINIC_PAYOUTS) : {};
-  const registered = await client.listClinics(sponsor);
+  const registered = await client.listClinics(sponsor, { fresh: true });
   for (const c of clinics) {
     const qk = Keypair.fromSecretKey(bs58.decode(ck[c.id]));
     const addr = client.clinicOf(sponsor, qk.publicKey).toBase58();
@@ -105,7 +105,7 @@ export async function runSeed(opts: { log?: (s: string) => void } = {}) {
   }
   // Policy wallet: the sponsor's on-chain limits for the agent key (allowlist = the registered clinics).
   if (!(await client.fetchAgentPolicy(sponsor)) || process.env.SEED_RESET_AGENT_POLICY) {
-    const allow = (await client.listClinics(sponsor)).slice(0, 8).map((c) => new PublicKey(c.address));
+    const allow = (await client.listClinics(sponsor, { fresh: true })).slice(0, 8).map((c) => new PublicKey(c.address));
     await send([await client.setAgentPolicy(sponsorAuth.publicKey, {
       perVisitCap: toUnits(Number(process.env.FALLON_AGENT_PER_VISIT_USD ?? 40)), dailyCap: toUnits(Number(process.env.FALLON_AGENT_DAILY_USD ?? 300)),
       autoPayMax: toUnits(Number(process.env.FALLON_AGENT_AUTOPAY_MAX_USD ?? 10)), categories: serviceMask("consultation", "diagnostics", "follow_up", "supplies"), allowlist: allow,
@@ -122,7 +122,7 @@ export async function runSeed(opts: { log?: (s: string) => void } = {}) {
   if (opsBal < toUnits(2)) { await send([await client.mintTestUsdc(agent.publicKey, ops.publicKey, toUnits(5))], [agent]); log("ops budget wallet funded with 5 test USDC (separate from the care pool)"); }
   if (!(await conn.getAccountInfo(ata(toolProvider, client.mint)))) await send([await client.mintTestUsdc(agent.publicKey, toolProvider, 1n)], [agent]);
   const fin = (await client.fetchSponsor(sponsor))!;
-  log(`ready: sponsor=${sponsor.toBase58()} budget=${fromUnits(fin.budget.available)} USDC clinics=${(await client.listClinics(sponsor)).length}`);
+  log(`ready: sponsor=${sponsor.toBase58()} budget=${fromUnits(fin.budget.available)} USDC clinics=${(await client.listClinics(sponsor, { fresh: true })).length}`);
   return { sponsor: sponsor.toBase58(), programId: client.programId.toBase58() };
 }
 

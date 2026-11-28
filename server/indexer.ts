@@ -86,7 +86,7 @@ export function serviceAggregates(rows: SponsorReceipt[]) {
   for (const r of rows) { const x = m.get(r.service) ?? { count: 0, amount: 0n }; x.count++; x.amount += BigInt(r.amount); m.set(r.service, x); }
   const shown = [...m].filter(([, x]) => x.count >= K_MIN).map(([service, x]) => ({ service, count: x.count, amountUsd: fromUnits(x.amount) }));
   const hidden = [...m].filter(([, x]) => x.count < K_MIN).reduce((a, [, x]) => ({ count: a.count + x.count, amount: a.amount + x.amount }), { count: 0, amount: 0n });
-  return { kThreshold: K_MIN, byService: shown, otherCategories: hidden.count ? { count: hidden.count, amountUsd: fromUnits(hidden.amount), note: `categories with fewer than ${K_MIN} payments are merged` } : null };
+  return { kThreshold: K_MIN, byService: shown, otherCategories: hidden.count ? { count: hidden.count >= K_MIN ? hidden.count : `<${K_MIN}`, amountUsd: hidden.count >= K_MIN ? fromUnits(hidden.amount) : null, note: `categories with fewer than ${K_MIN} payments are merged` } : null };
 }
 export function receiptsCsv(rows: SponsorReceipt[]) {
   const cols = ["ts_iso", "signature", "clinic", "clinic_name", "amount_usdc", "fee_usdc", "net_usdc", "fee_bps", "user_approved", "leaf_index", "leaf", "receipts_root", "decision_digest", "explorer"];
