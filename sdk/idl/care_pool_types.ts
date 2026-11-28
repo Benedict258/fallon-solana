@@ -5,7 +5,7 @@
  * IDL can be found at `target/idl/care_pool.json`.
  */
 export type CarePool = {
-  "address": "542ySyM8ndK4V5HTdtSHEd5iogcUJx3CpgR8JS8hDL7Z",
+  "address": "4djmQv592wKWandFK9RVigg43yo8h1MBQn3dTMPDdo2A",
   "metadata": {
     "name": "carePool",
     "version": "0.1.0",

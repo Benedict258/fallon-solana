@@ -25,7 +25,7 @@ use error::CareError;
 use events::*;
 use state::*;
 
-declare_id!("542ySyM8ndK4V5HTdtSHEd5iogcUJx3CpgR8JS8hDL7Z");
+declare_id!("4djmQv592wKWandFK9RVigg43yo8h1MBQn3dTMPDdo2A");
 
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
