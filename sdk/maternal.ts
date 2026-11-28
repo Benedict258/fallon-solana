@@ -93,5 +93,10 @@ export const CARE_CATEGORIES = {
   contraception: { label: "Contraception" },
 } as const;
 export type CareCategory = keyof typeof CARE_CATEGORIES;
+/** On-chain index of each care category (AgentPolicy.category_budget[i]). */
+export const CARE_CATEGORY_INDEX: Record<CareCategory, number> = { menstrual_health: 0, maternal_postnatal: 1, contraception: 2 };
+export const CARE_CATEGORY_BY_INDEX = Object.keys(CARE_CATEGORY_INDEX) as CareCategory[];
+/** Calendar quarter id (UTC) = year * 4 + quarter (0..3); matches the program's quarter_id(). */
+export const quarterId = (unixSec: number = Math.floor(Date.now() / 1000)) => { const d = new Date(unixSec * 1000); return d.getUTCFullYear() * 4 + Math.floor(d.getUTCMonth() / 3); };
 /** Red flags that count as "caught early" in impact metrics (non-emergency warning signs acted on). */
 export const isRedFlagRule = (ruleId: string) => /^(maternal_(?!postnatal_check|feeding_support)|intermenstrual_bleeding|no_period_90d|long_period)/.test(ruleId);

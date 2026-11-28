@@ -42,6 +42,7 @@ export const RULES: Record<string, Rule> = {
   "POST /api/sponsor/clinic": { cls: "admin", perIpPerHour: 10, spends: true, admin: true },
   "POST /api/sponsor/deposit": { cls: "admin", perIpPerHour: 10, spends: true, admin: true },
   "POST /api/sponsor/agent-policy": { cls: "admin", perIpPerHour: 10, spends: true, admin: true },
+  "POST /api/sponsor/care-limits": { cls: "admin", perIpPerHour: 10, spends: true, admin: true },
   "POST /api/demo/treasury/sign-topup": { cls: "admin", perIpPerHour: 10, spends: true, admin: true },
   "POST /api/demo/heal": { cls: "admin", perIpPerHour: 10, spends: true, admin: true },
 };

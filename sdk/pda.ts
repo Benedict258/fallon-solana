@@ -18,5 +18,9 @@ export const reservationPda = (enrollment: PublicKey, nonce: bigint | string | n
   const n = Buffer.alloc(8); n.writeBigUInt64LE(BigInt(nonce));
   return pda([s(SEEDS.reservation), enrollment.toBuffer(), n], p);
 };
+export const quarterVisitsPda = (enrollment: PublicKey, quarter: number, p = PROGRAM_ID) => {
+  const q = Buffer.alloc(4); q.writeUInt32LE(quarter);
+  return pda([s(SEEDS.visits), enrollment.toBuffer(), q], p);
+};
 export const agentPolicyPda = (sponsor: PublicKey, p = PROGRAM_ID) => pda([s(SEEDS.agentPolicy), sponsor.toBuffer()], p);
 export const ata = (owner: PublicKey, mint: PublicKey) => getAssociatedTokenAddressSync(mint, owner, true);

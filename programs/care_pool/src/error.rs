@@ -76,6 +76,16 @@ pub enum CareError {
     AllowlistTooLong,
     #[msg("Only available for vault-funded sponsors")]
     VaultModeOnly,
+    #[msg("This care category has no budget from the sponsor")]
+    CategoryNotFunded,
+    #[msg("This care category's budget is used up")]
+    CategoryBudgetExceeded,
+    #[msg("Member has reached the sponsor's visits-per-quarter limit")]
+    QuarterVisitLimit,
+    #[msg("Quarter id does not match the current calendar quarter")]
+    BadQuarter,
+    #[msg("Reservation was made under a different care category")]
+    CategoryMismatch,
     #[msg("Math overflow")]
     Overflow,
 }

@@ -55,6 +55,8 @@ pub struct ReserveArgs {
     pub service: u8,
     pub slot_start: i64,
     pub quote_expires_at: i64,
+    /// Sponsor care category (0..CARE_CATEGORIES); checked against the policy's category budgets.
+    pub care_category: u8,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
@@ -69,6 +71,9 @@ pub struct PayArgs {
     pub decision_digest: [u8; 32],
     /// sha256(salt || care_key || nonce): only she (holding the salt) can open it.
     pub receipt_commitment: [u8; 32],
+    pub care_category: u8,
+    /// Current calendar quarter (seeds the QuarterVisits counter); must match the clock.
+    pub quarter_id: u32,
 }
 
 #[program]
@@ -204,6 +209,42 @@ pub mod care_pool {
         Ok(())
     }
 
+    /// Care limits on the policy wallet: visits per member per quarter and per-category budgets.
+    /// Grows a v1 AgentPolicy in place (the sponsor authority pays the extra rent) and keeps
+    /// spent/reserved counters. A budget may not be set below what is already spent + held.
+    pub fn set_care_limits(ctx: Context<SetCareLimits>, max_visits_per_quarter: u16, category_budget: [u64; CARE_CATEGORIES]) -> Result<()> {
+        let info = ctx.accounts.agent_policy.to_account_info();
+        require_keys_eq!(*info.owner, crate::ID, CareError::Unauthorized);
+        let new_len = 8 + AgentPolicy::INIT_SPACE;
+        if info.data_len() < new_len {
+            let need = Rent::get()?.minimum_balance(new_len).saturating_sub(info.lamports());
+            if need > 0 {
+                anchor_lang::system_program::transfer(
+                    CpiContext::new(anchor_lang::system_program::ID, anchor_lang::system_program::Transfer { from: ctx.accounts.authority.to_account_info(), to: info.clone() }),
+                    need,
+                )?;
+            }
+            info.resize(new_len)?;
+        }
+        let mut p: AgentPolicy = {
+            let data = info.try_borrow_data()?;
+            AgentPolicy::try_deserialize(&mut &data[..])?
+        };
+        require_keys_eq!(p.sponsor, ctx.accounts.sponsor.key(), CareError::Unauthorized);
+        for i in 0..CARE_CATEGORIES {
+            require!(category_budget[i] == 0 || category_budget[i] >= p.category_spent[i].saturating_add(p.category_reserved[i]), CareError::InvalidPolicy);
+        }
+        p.max_visits_per_quarter = max_visits_per_quarter;
+        p.category_budget = category_budget;
+        {
+            let mut data = info.try_borrow_mut_data()?;
+            let mut w: &mut [u8] = &mut data[..];
+            p.try_serialize(&mut w)?;
+        }
+        emit!(CareLimitsSet { sponsor: p.sponsor, max_visits_per_quarter, category_budget, ts: Clock::get()?.unix_timestamp });
+        Ok(())
+    }
+
     /// Audit agent (or sponsor) stops payments to a clinic. Moves no money; only the sponsor can re-activate.
     pub fn pause_clinic(ctx: Context<PauseClinic>, reason: u8) -> Result<()> {
         let who = ctx.accounts.signer.key();
@@ -293,6 +334,16 @@ pub mod care_pool {
         let ixs = ctx.accounts.instructions.to_account_info();
         let chk = check_quote(ctx.program_id, &sponsor_key, s, &ctx.accounts.agent_policy, &enrollment_key, &ctx.accounts.enrollment, &clinic_key, &ctx.accounts.clinic, &mint_key, &ixs, now, &a)?;
         require!(ctx.accounts.vault.amount.saturating_sub(s.reserved) >= a.amount, CareError::InsufficientAvailable);
+        let ap = &ctx.accounts.agent_policy;
+        if categories_on(ap) {
+            let c = a.care_category as usize;
+            require!(ap.category_spent[c].saturating_add(ap.category_reserved[c]).saturating_add(a.amount) <= ap.category_budget[c], CareError::CategoryBudgetExceeded);
+        }
+        if ap.max_visits_per_quarter > 0 {
+            if let Some(q) = ctx.accounts.quarter_visits.as_ref() {
+                if q.quarter_id == quarter_id(now) { require!(q.count < ap.max_visits_per_quarter, CareError::QuarterVisitLimit); }
+            }
+        }
         let r = &mut ctx.accounts.reservation;
         r.sponsor = sponsor_key;
         r.enrollment = enrollment_key;
@@ -302,6 +353,12 @@ pub mod care_pool {
         r.quote_hash = chk.quote_hash;
         r.expires_at = a.quote_expires_at;
         r.bump = ctx.bumps.reservation;
+        r.care_category = a.care_category;
+        if categories_on(&ctx.accounts.agent_policy) {
+            let ap = &mut ctx.accounts.agent_policy;
+            let c = a.care_category as usize;
+            ap.category_reserved[c] = ap.category_reserved[c].checked_add(a.amount).ok_or(CareError::Overflow)?;
+        }
         let s = &mut ctx.accounts.sponsor;
         s.reserved = s.reserved.checked_add(a.amount).ok_or(CareError::Overflow)?;
         emit!(QuoteReserved { sponsor: sponsor_key, enrollment: enrollment_key, clinic: clinic_key, nonce: a.nonce, amount: a.amount, expires_at: a.quote_expires_at, reserved_total: s.reserved, ts: now });
@@ -315,7 +372,10 @@ pub mod care_pool {
         let r = &ctx.accounts.reservation;
         let who = ctx.accounts.releaser.key();
         require!(now > r.expires_at || who == ctx.accounts.config.agent || who == ctx.accounts.enrollment.care_key, CareError::ReservationLive);
-        let (amount, nonce, enrollment) = (r.amount, r.nonce, r.enrollment);
+        let (amount, nonce, enrollment, cat) = (r.amount, r.nonce, r.enrollment, r.care_category as usize);
+        if let Some(ap) = ctx.accounts.agent_policy.as_mut() {
+            if cat < CARE_CATEGORIES { ap.category_reserved[cat] = ap.category_reserved[cat].saturating_sub(amount); }
+        }
         let reason = if who == ctx.accounts.enrollment.care_key { RELEASE_DECLINED_BY_HER } else if who == ctx.accounts.config.agent && now <= r.expires_at { RELEASE_DECLINED_VIA_AGENT } else { RELEASE_EXPIRED };
         let s = &mut ctx.accounts.sponsor;
         s.reserved = s.reserved.saturating_sub(amount);
@@ -338,13 +398,14 @@ pub mod care_pool {
         require_keys_eq!(ctx.accounts.clinic_ata.key(), c.payee_ata, CareError::WrongPayee);
         let ixs = ctx.accounts.instructions.to_account_info();
         let chk = check_quote(ctx.program_id, &sponsor_key, s, &ctx.accounts.agent_policy, &enrollment_key, e, &clinic_key, c, &mint_key, &ixs, now,
-            &ReserveArgs { nonce: a.nonce, amount: a.amount, service: a.service, slot_start: a.slot_start, quote_expires_at: a.quote_expires_at })?;
+            &ReserveArgs { nonce: a.nonce, amount: a.amount, service: a.service, slot_start: a.slot_start, quote_expires_at: a.quote_expires_at, care_category: a.care_category })?;
         let (quote_hash, rolled, new_spent, visits) = (chk.quote_hash, chk.rolled, chk.new_spent, chk.visits);
 
         // Reservation: consume the one made when the approval card was shown; otherwise (auto-pay)
         // reserve-and-pay atomically, which needs an unpaused pool with enough unreserved funds.
         let reserved_ahead = if let Some(r) = ctx.accounts.reservation.as_ref() {
             require!(r.enrollment == enrollment_key && r.nonce == a.nonce && r.quote_hash == quote_hash && r.amount == a.amount, CareError::ReservationMismatch);
+            require!(r.care_category == a.care_category, CareError::CategoryMismatch);
             true
         } else {
             require!(!s.paused, CareError::Paused);
@@ -393,6 +454,22 @@ pub mod care_pool {
         let ap = &mut ctx.accounts.agent_policy;
         if chk.day_rolled { ap.day_start = now - now.rem_euclid(DAY_SECS); }
         ap.spent_today = chk.new_today;
+        if categories_on(ap) {
+            let c = a.care_category as usize;
+            if reserved_ahead { ap.category_reserved[c] = ap.category_reserved[c].saturating_sub(a.amount); }
+            else { require!(ap.category_spent[c].saturating_add(ap.category_reserved[c]).saturating_add(a.amount) <= ap.category_budget[c], CareError::CategoryBudgetExceeded); }
+            ap.category_spent[c] = ap.category_spent[c].checked_add(a.amount).ok_or(CareError::Overflow)?;
+        }
+        // Visits per member per calendar quarter (counter PDA, created on her first paid visit of the quarter)
+        require!(a.quarter_id == quarter_id(now), CareError::BadQuarter);
+        let q = &mut ctx.accounts.quarter_visits;
+        if q.enrollment == Pubkey::default() {
+            q.enrollment = enrollment_key;
+            q.quarter_id = a.quarter_id;
+            q.bump = ctx.bumps.quarter_visits;
+        }
+        if ap.max_visits_per_quarter > 0 { require!(q.count < ap.max_visits_per_quarter, CareError::QuarterVisitLimit); }
+        q.count = q.count.saturating_add(1);
 
         let s = &mut ctx.accounts.sponsor;
         if reserved_ahead {
@@ -430,6 +507,9 @@ pub mod care_pool {
     }
 }
 
+/// Category budgets apply once the sponsor has set at least one.
+pub fn categories_on(ap: &AgentPolicy) -> bool { ap.category_budget.iter().any(|b| *b > 0) }
+
 fn check_sponsor_policy(p: &SponsorPolicy) -> Result<()> {
     require!(p.fee_bps <= MAX_FEE_BPS, CareError::FeeTooHigh);
     require!(p.allowed_services != 0 && (p.allowed_services as usize) < (1 << SERVICE_CLASSES), CareError::InvalidPolicy);
@@ -459,6 +539,10 @@ pub fn check_quote(program_id: &Pubkey, sponsor_key: &Pubkey, s: &Sponsor, ap: &
     require!(a.amount <= ap.per_visit_cap, CareError::OverAgentVisitCap);
     require!((a.service as usize) < SERVICE_CLASSES && ap.categories & (1 << a.service) != 0, CareError::CategoryNotAllowed);
     require!(ap.allowlist_len == 0 || ap.allowlist[..ap.allowlist_len as usize].contains(clinic_key), CareError::ClinicNotAllowlisted);
+    if categories_on(ap) {
+        let c = a.care_category as usize;
+        require!(c < CARE_CATEGORIES && ap.category_budget[c] > 0, CareError::CategoryNotFunded);
+    }
     let day_rolled = now >= ap.day_start.saturating_add(DAY_SECS);
     let today = if day_rolled { 0 } else { ap.spent_today };
     let new_today = today.checked_add(a.amount).ok_or(CareError::Overflow)?;
@@ -505,12 +589,15 @@ pub struct ReserveQuote<'info> {
     pub sponsor: Box<Account<'info, Sponsor>>,
     #[account(seeds = [VAULT_SEED, sponsor.key().as_ref()], bump = sponsor.vault_bump)]
     pub vault: Box<Account<'info, TokenAccount>>,
-    #[account(seeds = [AGENT_POLICY_SEED, sponsor.key().as_ref()], bump = agent_policy.bump)]
+    #[account(mut, seeds = [AGENT_POLICY_SEED, sponsor.key().as_ref()], bump = agent_policy.bump)]
     pub agent_policy: Box<Account<'info, AgentPolicy>>,
     #[account(seeds = [ENROLLMENT_SEED, sponsor.key().as_ref(), enrollment.care_key.as_ref()], bump = enrollment.bump)]
     pub enrollment: Box<Account<'info, Enrollment>>,
     #[account(seeds = [CLINIC_SEED, sponsor.key().as_ref(), clinic.quote_key.as_ref()], bump = clinic.bump)]
     pub clinic: Box<Account<'info, Clinic>>,
+    /// Her visits counter for this quarter, if it exists yet (lets reserve refuse early).
+    #[account(has_one = enrollment)]
+    pub quarter_visits: Option<Box<Account<'info, QuarterVisits>>>,
     #[account(init, payer = agent, space = 8 + Reservation::INIT_SPACE, seeds = [RESERVATION_SEED, enrollment.key().as_ref(), &a.nonce.to_le_bytes()], bump)]
     pub reservation: Box<Account<'info, Reservation>>,
     /// CHECK: instructions sysvar (address checked in sig::has_signature).
@@ -556,6 +643,21 @@ pub struct ReleaseReservation<'info> {
     /// CHECK: the agent that paid the reservation rent.
     #[account(mut, address = config.agent)]
     pub rent_receiver: UncheckedAccount<'info>,
+    /// Policy wallet, to free the category hold (optional for sponsors without an agent policy).
+    #[account(mut, seeds = [AGENT_POLICY_SEED, sponsor.key().as_ref()], bump = agent_policy.bump)]
+    pub agent_policy: Option<Box<Account<'info, AgentPolicy>>>,
+}
+
+#[derive(Accounts)]
+pub struct SetCareLimits<'info> {
+    #[account(mut)]
+    pub authority: Signer<'info>,
+    #[account(seeds = [SPONSOR_SEED, authority.key().as_ref()], bump = sponsor.bump, has_one = authority @ CareError::Unauthorized)]
+    pub sponsor: Box<Account<'info, Sponsor>>,
+    /// CHECK: AgentPolicy PDA, possibly still v1-sized; owner + seeds checked, grown and re-serialised in the handler.
+    #[account(mut, seeds = [AGENT_POLICY_SEED, sponsor.key().as_ref()], bump)]
+    pub agent_policy: UncheckedAccount<'info>,
+    pub system_program: Program<'info, System>,
 }
 
 #[derive(Accounts)]
@@ -690,6 +792,7 @@ pub struct RevokeEnrollment<'info> {
 }
 
 #[derive(Accounts)]
+#[instruction(a: PayArgs)]
 pub struct PayClinic<'info> {
     #[account(mut)]
     pub agent: Signer<'info>,
@@ -713,6 +816,10 @@ pub struct PayClinic<'info> {
     /// Present when the quote was reserved ahead (approval path); consumed and closed here.
     #[account(mut, close = agent)]
     pub reservation: Option<Box<Account<'info, Reservation>>>,
+    #[account(init_if_needed, payer = agent, space = 8 + QuarterVisits::INIT_SPACE,
+        seeds = [VISITS_SEED, enrollment.key().as_ref(), &a.quarter_id.to_le_bytes()], bump)]
+    pub quarter_visits: Box<Account<'info, QuarterVisits>>,
+    pub system_program: Program<'info, System>,
     /// CHECK: instructions sysvar (address checked in sig::has_signature).
     #[account(address = anchor_lang::compat::solana_instructions_sysvar::ID)]
     pub instructions: UncheckedAccount<'info>,

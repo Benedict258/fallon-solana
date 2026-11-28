@@ -154,6 +154,17 @@ export async function setAgentPolicy(p: { perVisitUsd: number; dailyUsd: number;
   const sig = await sendIxs([await client.setAgentPolicy(env.sponsorAuthority.publicKey, input)], [env.sponsorAuthority]);
   return { signature: sig, explorer: explorer(sig), agentPolicy: await client.fetchAgentPolicy(sponsor) };
 }
+/**
+ * Care limits on the on-chain policy wallet: visits per member per quarter (0 = off) and per-category
+ * budgets (USD). Grows a v1 AgentPolicy in place on first use. Enforced by reserve_quote / pay_clinic.
+ */
+export async function setCareLimits(p: { visitsPerMemberPerQuarter?: number | null; categoryBudgetsUsd?: Record<string, number> }) {
+  const { env, client, sponsor } = chain();
+  const { CARE_CATEGORY_BY_INDEX } = await import("../sdk");
+  const budgets = CARE_CATEGORY_BY_INDEX.map((c) => toUnits(Math.max(0, Number(p.categoryBudgetsUsd?.[c] ?? 0)))) as [bigint, bigint, bigint];
+  const sig = await sendIxs([await client.setCareLimits(env.sponsorAuthority.publicKey, Number(p.visitsPerMemberPerQuarter ?? 0), budgets)], [env.sponsorAuthority]);
+  return { signature: sig, explorer: explorer(sig), agentPolicy: await client.fetchAgentPolicy(sponsor) };
+}
 /** Submit a sponsor-signed transaction (e.g. the treasury agent's top-up draft after the sponsor wallet signed it). */
 export async function submitSponsorSigned(b64: string) {
   const { conn, client } = chain();

@@ -12,6 +12,7 @@ import { fromName32, name32, SERVICES, STATUS, FUNDING_DELEGATION } from "./cons
 import * as P from "./pda";
 import { quoteEd25519Ix, approvalEd25519Ix, SignedQuote, SignedApproval, ZERO_HASH } from "./quote";
 import { SUBSCRIPTIONS_PROGRAM_ID, subscriptionAuthorityPda, recurringDelegationPda, eventAuthorityPda, readRecurringDelegation } from "./subscriptions";
+import { quarterId, CARE_CATEGORY_BY_INDEX } from "./maternal";
 
 export const SPONSOR_DELEGATION_NONCE = 0n;
 
@@ -113,6 +114,19 @@ export class CarePoolClient {
     return this.program.methods.setAgentPolicy(bn(p.perVisitCap), bn(p.dailyCap), bn(p.autoPayMax), p.categories, p.allowlist ?? [])
       .accountsPartial({ authority, sponsor, agentPolicy: this.agentPolicyOf(sponsor) }).instruction();
   }
+  /** Care limits on the policy wallet (visits per member per quarter, per-category budgets). Grows a v1 policy account in place. */
+  setCareLimits(authority: PublicKey, maxVisitsPerQuarter: number, categoryBudget: [bigint, bigint, bigint]) {
+    const sponsor = this.sponsorOf(authority);
+    return this.program.methods.setCareLimits(maxVisitsPerQuarter, categoryBudget.map(bn) as any)
+      .accountsPartial({ authority, sponsor, agentPolicy: this.agentPolicyOf(sponsor) }).instruction();
+  }
+  quarterVisitsOf(enrollment: PublicKey, quarter = quarterId()) { return P.quarterVisitsPda(enrollment, quarter, this.programId); }
+  /** Paid visits this member has made in the given calendar quarter (on-chain counter). */
+  async fetchQuarterVisits(enrollment: PublicKey, quarter = quarterId()) {
+    const a = await this.program.account.quarterVisits.fetchNullable(this.quarterVisitsOf(enrollment, quarter));
+    return a ? a.count : 0;
+  }
+  private async exists(k: PublicKey) { return !!(await this.connection.getAccountInfo(k)); }
   async fetchAgentPolicy(sponsor: PublicKey) {
     const a = await this.program.account.agentPolicy.fetchNullable(this.agentPolicyOf(sponsor));
     if (!a) return null;
@@ -121,6 +135,9 @@ export class CarePoolClient {
       address: this.agentPolicyOf(sponsor).toBase58(), perVisitCap: s(a.perVisitCap), dailyCap: s(a.dailyCap), autoPayMax: s(a.autoPayMax),
       categories: a.categories, categoryNames: SERVICES.filter((_, i) => a.categories & (1 << i)),
       allowlist: a.allowlist.slice(0, a.allowlistLen).map((k: PublicKey) => k.toBase58()), spentToday: dayRolled ? "0" : s(a.spentToday), dayStart: a.dayStart.toNumber(),
+      maxVisitsPerQuarter: a.maxVisitsPerQuarter ?? 0,
+      categoryBudgets: Object.fromEntries(CARE_CATEGORY_BY_INDEX.map((c, i) => [c, { budget: s(a.categoryBudget?.[i] ?? 0), spent: s(a.categorySpent?.[i] ?? 0), reserved: s(a.categoryReserved?.[i] ?? 0) }])),
+      categoriesEnforced: (a.categoryBudget ?? []).some((b: any) => !b.isZero()),
     };
   }
   /** Audit agent (config.agent) or sponsor authority pauses a clinic. Moves no money. */
@@ -131,22 +148,24 @@ export class CarePoolClient {
   async reserveQuote(agent: PublicKey, q: SignedQuote): Promise<TransactionInstruction[]> {
     const enrollment = new PublicKey(q.enrollment), sponsor = new PublicKey(q.sponsor);
     const ix = await this.program.methods
-      .reserveQuote({ nonce: bn(q.nonce), amount: bn(q.amount), service: q.service, slotStart: bn(q.slotStart), quoteExpiresAt: bn(q.expiresAt) })
-      .accountsPartial({ agent, config: this.config, mint: this.mint, sponsor, vault: this.vaultOf(sponsor), enrollment, clinic: new PublicKey(q.clinic), reservation: this.reservationOf(enrollment, q.nonce), agentPolicy: this.agentPolicyOf(sponsor), instructions: SYSVAR_INSTRUCTIONS_PUBKEY })
+      .reserveQuote({ nonce: bn(q.nonce), amount: bn(q.amount), service: q.service, slotStart: bn(q.slotStart), quoteExpiresAt: bn(q.expiresAt), careCategory: q.careCategory ?? 0 })
+      .accountsPartial({ agent, config: this.config, mint: this.mint, sponsor, vault: this.vaultOf(sponsor), enrollment, clinic: new PublicKey(q.clinic), reservation: this.reservationOf(enrollment, q.nonce), agentPolicy: this.agentPolicyOf(sponsor), instructions: SYSVAR_INSTRUCTIONS_PUBKEY,
+        quarterVisits: (await this.exists(this.quarterVisitsOf(enrollment))) ? this.quarterVisitsOf(enrollment) : null })
       .instruction();
     return [quoteEd25519Ix(q), ix];
   }
   /** Release a reservation: anyone after expiry; the agent (she declined) or her Care Key before. Rent returns to the agent. */
   async releaseReservation(releaser: PublicKey, sponsor: PublicKey, enrollment: PublicKey, nonce: bigint | string | number) {
     const cfg = await this.program.account.config.fetch(this.config);
+    const ap = this.agentPolicyOf(sponsor);
     return this.program.methods.releaseReservation()
-      .accountsPartial({ releaser, config: this.config, sponsor, enrollment, reservation: this.reservationOf(enrollment, nonce), rentReceiver: cfg.agent })
+      .accountsPartial({ releaser, config: this.config, sponsor, enrollment, reservation: this.reservationOf(enrollment, nonce), rentReceiver: cfg.agent, agentPolicy: (await this.exists(ap)) ? ap : null })
       .instruction();
   }
   async fetchReservation(enrollment: PublicKey, nonce: bigint | string | number) {
     const addr = this.reservationOf(enrollment, nonce);
     const r = await this.program.account.reservation.fetchNullable(addr);
-    return r && { address: addr.toBase58(), sponsor: r.sponsor.toBase58(), enrollment: r.enrollment.toBase58(), clinic: r.clinic.toBase58(), nonce: s(r.nonce), amount: s(r.amount), quoteHash: hex(r.quoteHash), expiresAt: r.expiresAt.toNumber() };
+    return r && { address: addr.toBase58(), sponsor: r.sponsor.toBase58(), enrollment: r.enrollment.toBase58(), clinic: r.clinic.toBase58(), nonce: s(r.nonce), amount: s(r.amount), quoteHash: hex(r.quoteHash), expiresAt: r.expiresAt.toNumber(), careCategory: r.careCategory };
   }
   registerClinic(authority: PublicKey, o: { quoteKey: PublicKey; payout: PublicKey; name: string; services: number; verifiedUntil: number; verificationRef: Uint8Array }) {
     const sponsor = this.sponsorOf(authority);
@@ -181,6 +200,8 @@ export class CarePoolClient {
     /** true when reserve_quote was called for this quote earlier (approval path). */
     reserved?: boolean;
     decisionDigest?: Uint8Array; receiptCommitment: Uint8Array; feeTreasury: PublicKey; sponsorAuthority: PublicKey;
+    /** Override the calendar quarter (tests only; the program rejects anything but the current one). */
+    quarterId?: number;
   }): Promise<TransactionInstruction[]> {
     const q = o.quote;
     const sponsor = new PublicKey(o.sponsor.address);
@@ -191,11 +212,14 @@ export class CarePoolClient {
         approvalValidUntil: bn(o.approval?.validUntil ?? 0),
         decisionDigest: h32(o.decisionDigest ?? new Uint8Array(32)),
         receiptCommitment: h32(o.receiptCommitment),
+        careCategory: q.careCategory ?? 0,
+        quarterId: o.quarterId ?? quarterId(),
       })
       .accountsPartial({
         agent: o.agent, config: this.config, mint: this.mint, sponsor, vault: this.vaultOf(sponsor), agentPolicy: this.agentPolicyOf(sponsor),
         enrollment: new PublicKey(q.enrollment), clinic: new PublicKey(q.clinic), clinicAta: new PublicKey(q.payeeAta),
         feeAta: P.ata(o.feeTreasury, this.mint), reservation: o.reserved ? this.reservationOf(new PublicKey(q.enrollment), q.nonce) : null,
+        quarterVisits: this.quarterVisitsOf(new PublicKey(q.enrollment), o.quarterId ?? quarterId()),
         instructions: SYSVAR_INSTRUCTIONS_PUBKEY, tokenProgram: TOKEN_PROGRAM_ID,
       })
       .instruction();

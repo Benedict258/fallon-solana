@@ -10,6 +10,7 @@ import nacl from "tweetnacl";
 import {
   SERVICES, fromUnits, verifyQuote, quoteHash, decisionDigest, receiptCommitment, randomSalt, verifyApproval,
   type SignedQuote, type SignedApproval, type EnrollmentView, type SponsorView, CONSENT_AGENT,
+  CARE_CATEGORY_INDEX,
 } from "../../sdk";
 import { chain, explorer } from "../env";
 import { sendIxs } from "../ops";
@@ -181,7 +182,7 @@ export async function runNavigator(input: RunInput) {
   }))), (r) => r.map((x) => `${x.item.id}=${x.score}`).join(" "));
 
   const candidates = ranked.map((r) => ({
-    quote: r.item.x.q, quoteHash: quoteHash(r.item.x.q),
+    quote: { ...r.item.x.q, careCategory: CARE_CATEGORY_INDEX[careCategory] } as SignedQuote, quoteHash: quoteHash(r.item.x.q),
     clinic: { directoryId: r.item.id, name: r.item.x.c.entry.name, city: r.item.x.c.entry.city, country: r.item.x.c.entry.country, languages: r.item.x.c.entry.languages, womanClinician: !!r.item.x.c.entry.womanClinician, listPrices: r.item.x.c.entry.listPrices, source: r.item.x.c.entry.source, address: r.item.x.c.clinic, boxPub: r.item.x.c.boxPub },
     priceUsd: r.item.price, distanceKm: r.item.distanceKm, waitHours: r.item.waitHours, slotStart: r.item.slotStart,
     priceCheck: r.item.x.price, score: r.score, factors: r.factors,
@@ -347,6 +348,7 @@ export async function payWithApproval(o: { quote: SignedQuote; approval: SignedA
   const digest = decisionDigest(RANKING_VERSION, o.shortlistHashes?.length ? o.shortlistHashes : [chosenHash], chosenHash);
   const held = await client.fetchReservation(new PublicKey(o.quote.enrollment), o.quote.nonce);
   const reserved = !!held && held.quoteHash === chosenHash;
+  o.quote.careCategory = reserved ? held!.careCategory : CARE_CATEGORY_INDEX[cat]; // on-chain category budget
   const tx = await buildPayTx({ quote: o.quote, approval: o.approval, digest, commitment: Buffer.from(o.receiptCommitment, "hex"), sponsor, reserved });
   const sim = await simulate(tx);
   if (!sim.ok) throw Object.assign(new Error(`simulation failed: ${sim.error}`), { status: 409, logs: sim.logs });

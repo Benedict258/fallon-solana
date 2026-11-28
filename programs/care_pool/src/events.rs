@@ -25,6 +25,9 @@ pub struct ClinicPaused { pub sponsor: Pubkey, pub clinic: Pubkey, pub by_agent:
 #[event]
 pub struct AgentPolicySet { pub sponsor: Pubkey, pub per_visit_cap: u64, pub daily_cap: u64, pub auto_pay_max: u64, pub categories: u8, pub allowlist_len: u8, pub ts: i64 }
 
+#[event]
+pub struct CareLimitsSet { pub sponsor: Pubkey, pub max_visits_per_quarter: u16, pub category_budget: [u64; 3], pub ts: i64 }
+
 /// One per payment. Carries no free text and no health data.
 #[event]
 pub struct PaymentReceipt {

@@ -233,6 +233,7 @@ on("POST", "/api/demo/treasury/sign-topup", async () => {
   return { ...(await ops.signTopUpDraftAsDemoSponsor(t.topUpDraft.transaction)), amountUsd: t.topUpDraft.amountUsd, note: "DEMO: server holds the demo sponsor key. Real sponsors sign the draft in their own wallet." };
 });
 on("POST", "/api/sponsor/agent-policy", async (r) => ops.setAgentPolicy(r.body ?? {}));
+on("POST", "/api/sponsor/care-limits", async (r) => ops.setCareLimits(r.body ?? {}));
 on("GET", "/api/agent/ops", async () => opsStatus());
 on("POST", "/api/audit/run", async () => runAudit());
 /** Helius (or any) webhook: authenticated by a shared secret header; triggers indexing + audit. */

@@ -6,7 +6,7 @@ import {
   CarePoolClient, ata, signQuote, signApproval, receiptCommitment, randomSalt, serviceMask, toUnits, SignedQuote, SponsorView,
   quoteEd25519Ix, rootOf, proofOf, verifyProof, receiptLeaf, shareScopeHash, ShareScope, CONSENT_AGENT, CONSENT_SHARE,
   FUNDING_VAULT, FUNDING_DELEGATION, initSubscriptionAuthorityIx, createRecurringDelegationIx, readSubscriptionAuthorityInitId,
-  subscriptionAuthorityPda, revokeDelegationIx, decisionDigest, quoteHash,
+  subscriptionAuthorityPda, revokeDelegationIx, decisionDigest, quoteHash, quarterId,
 } from "../sdk";
 
 const provider = anchor.AnchorProvider.env();
@@ -54,13 +54,13 @@ async function quote(o: { key: Keypair; clinic: PublicKey; usd: number; service?
     amount: toUnits(o.usd).toString(), service: o.service ?? 0, slotStart: now() + 86400, expiresAt: now() + (o.ttl ?? 600),
   });
 }
-async function pay(q: SignedQuote, o: { approve?: boolean; approver?: Keypair; scope?: ShareScope | null; agentKp?: Keypair; sponsorAuthority?: Keypair; swapQuoteIx?: SignedQuote; careKey?: Keypair; reserved?: boolean } = {}) {
+async function pay(q: SignedQuote, o: { approve?: boolean; approver?: Keypair; scope?: ShareScope | null; agentKp?: Keypair; sponsorAuthority?: Keypair; swapQuoteIx?: SignedQuote; careKey?: Keypair; reserved?: boolean; quarterId?: number } = {}) {
   const sa = o.sponsorAuthority ?? sponsorAuth;
   const sv = (await c.fetchSponsor(new PublicKey(q.sponsor)))!;
   const a = o.agentKp ?? agent;
   const approval = o.approve ? signApproval((o.approver ?? o.careKey ?? her).secretKey, q, o.scope ?? null, now() + 900) : null;
   const commitment = receiptCommitment(randomSalt(), (o.careKey ?? her).publicKey.toBase58(), q.nonce);
-  const ixs = await c.payClinic({ agent: a.publicKey, sponsor: sv, quote: q, approval, receiptCommitment: commitment, feeTreasury: treasury, sponsorAuthority: sa.publicKey, reserved: o.reserved, decisionDigest: decisionDigest("v1", [quoteHash(q)], quoteHash(q)) });
+  const ixs = await c.payClinic({ agent: a.publicKey, sponsor: sv, quote: q, approval, receiptCommitment: commitment, feeTreasury: treasury, sponsorAuthority: sa.publicKey, reserved: o.reserved, quarterId: o.quarterId, decisionDigest: decisionDigest("v1", [quoteHash(q)], quoteHash(q)) });
   if (o.swapQuoteIx) ixs[0] = quoteEd25519Ix(o.swapQuoteIx);
   const sig = await send(ixs, [a]);
   if (new PublicKey(q.sponsor).equals(sponsor)) leaves.push(receiptLeaf({ commitment, clinic: q.clinic, amount: q.amount, service: q.service, slotStart: q.slotStart, shareScopeHash: approval?.shareScopeHash ?? "00".repeat(32) }));
@@ -356,6 +356,82 @@ describe("care_pool", () => {
       await expectFail(send(c.setClinicActive(agent.publicKey, clinicE, true), [agent]), "");
       await send(c.setClinicActive(sAuth4.publicKey, clinicE, true), [sAuth4]);
       await pay4(await q4(5), true);
+    });
+  });
+
+  describe("care limits on the policy wallet: visits per member per quarter + category budgets", () => {
+    const sAuth5 = Keypair.generate();
+    const sponsor5 = c.sponsorOf(sAuth5.publicKey);
+    const herA = Keypair.generate(), herB = Keypair.generate();
+    const enrA = c.enrollmentOf(sponsor5, herA.publicKey), enrB = c.enrollmentOf(sponsor5, herB.publicKey);
+    const keyG = Keypair.generate();
+    const clinicG = c.clinicOf(sponsor5, keyG.publicKey);
+    const q5 = async (usd: number, her: Keypair, cat: number) => ({ ...(await quote({ key: keyG, clinic: clinicG, usd, enr: c.enrollmentOf(sponsor5, her.publicKey), sponsorAddr: sponsor5 })), careCategory: cat });
+    const pay5 = (q: SignedQuote, her: Keypair, o: { reserved?: boolean; quarterId?: number } = {}) => pay(q, { approve: true, careKey: her, sponsorAuthority: sAuth5, ...o });
+    const reserve5 = async (q: SignedQuote) => send(await c.reserveQuote(agent.publicKey, q), [agent]);
+    const limits = (visits: number, b: [number, number, number]) => send(c.setCareLimits(sAuth5.publicKey, visits, b.map((x) => toUnits(x)) as [bigint, bigint, bigint]), [sAuth5]);
+
+    before(async () => {
+      await conn.confirmTransaction(await conn.requestAirdrop(sAuth5.publicKey, 5 * LAMPORTS_PER_SOL), "confirmed");
+      await send(c.createSponsor(sAuth5.publicKey, { name: "Care Limits Sponsor", intermediary: intermediary.publicKey, fundingMode: FUNDING_VAULT, policy }), [sAuth5]);
+      await send(c.registerClinic(sAuth5.publicKey, { quoteKey: keyG.publicKey, payout: Keypair.generate().publicKey, name: "Clinic G", services: serviceMask("consultation", "diagnostics"), verifiedUntil: now() + 86400 * 365, verificationRef: new Uint8Array(32) }), [sAuth5]);
+      await send(c.mintTestUsdc(agent.publicKey, sAuth5.publicKey, toUnits(1000)), [agent]);
+      await send(c.fund(sAuth5.publicKey, sponsor5, toUnits(1000)), [sAuth5]);
+      for (const h of [herA, herB]) {
+        await send(c.enroll(agent.publicKey, intermediary.publicKey, sponsor5, h.publicKey, now() + 86400), [agent, intermediary]);
+        await send(c.setPolicy(h.publicKey, sponsor5, { policyNonce: 1, perVisitCap: toUnits(100), periodCap: toUnits(300), autoPayThreshold: toUnits(10), maxVisitsPerPeriod: 6, consentBits: CONSENT_AGENT }), [agent, h]);
+      }
+      await send(c.setAgentPolicy(sAuth5.publicKey, openAgentPolicy), [sAuth5]);
+    });
+
+    it("only the sponsor authority sets care limits; the program computes calendar quarters like the SDK", async () => {
+      await expectFail(send(c.setCareLimits(other.publicKey, 2, [1n, 1n, 1n]), [other]), "");
+      await limits(2, [100, 50, 0]);
+      const p = (await c.fetchAgentPolicy(sponsor5))!;
+      expect(p.maxVisitsPerQuarter).to.eq(2);
+      expect(p.categoriesEnforced).to.eq(true);
+      expect(p.categoryBudgets.maternal_postnatal.budget).to.eq(toUnits(50).toString());
+      expect(quarterId(Date.UTC(2026, 0, 1) / 1000)).to.eq(2026 * 4);
+      expect(quarterId(Date.UTC(2026, 11, 31, 23, 59) / 1000)).to.eq(2026 * 4 + 3);
+    });
+
+    it("a category with no budget cannot be paid or reserved", async () => {
+      await expectFail(pay5(await q5(10, herA, 2), herA), "CategoryNotFunded");
+      await expectFail(reserve5(await q5(10, herA, 2)), "CategoryNotFunded");
+    });
+
+    it("category budgets count live holds: a declined hold returns to the category; payment moves hold to spent", async () => {
+      const qa = await q5(30, herA, 1);
+      await reserve5(qa);
+      let p = (await c.fetchAgentPolicy(sponsor5))!;
+      expect(p.categoryBudgets.maternal_postnatal.reserved).to.eq(toUnits(30).toString());
+      await expectFail(reserve5(await q5(25, herB, 1)), "CategoryBudgetExceeded"); // 30 held + 25 > 50
+      await expectFail(pay5(await q5(25, herB, 1), herB), "CategoryBudgetExceeded");
+      await send(c.releaseReservation(agent.publicKey, sponsor5, enrA, qa.nonce), [agent]);
+      p = (await c.fetchAgentPolicy(sponsor5))!;
+      expect(p.categoryBudgets.maternal_postnatal.reserved).to.eq("0");
+      const qb = await q5(25, herB, 1);
+      await reserve5(qb);
+      await expectFail(pay5({ ...qb, careCategory: 0 }, herB, { reserved: true }), "CategoryMismatch");
+      await pay5(qb, herB, { reserved: true });
+      p = (await c.fetchAgentPolicy(sponsor5))!;
+      expect(p.categoryBudgets.maternal_postnatal.spent).to.eq(toUnits(25).toString());
+      expect(p.categoryBudgets.maternal_postnatal.reserved).to.eq("0");
+      await expectFail(limits(2, [100, 20, 0]), "InvalidPolicy"); // cannot cut below what is already spent
+    });
+
+    it("visits per member per quarter: the counter is per member, the 3rd visit is refused (pay and reserve)", async () => {
+      await expectFail(pay5(await q5(5, herA, 0), herA, { quarterId: quarterId() - 1 }), "BadQuarter");
+      await pay5(await q5(5, herA, 0), herA);
+      await pay5(await q5(5, herA, 0), herA);
+      expect(await c.fetchQuarterVisits(enrA)).to.eq(2);
+      await expectFail(pay5(await q5(5, herA, 0), herA), "QuarterVisitLimit");
+      await expectFail(reserve5(await q5(5, herA, 0)), "QuarterVisitLimit");
+      expect(await c.fetchQuarterVisits(enrB)).to.eq(1); // herB paid one visit above
+      await pay5(await q5(5, herB, 0), herB);
+      await limits(0, [100, 50, 0]); // sponsor lifts the quarterly rule
+      await pay5(await q5(5, herA, 0), herA);
+      expect(await c.fetchQuarterVisits(enrA)).to.eq(3);
     });
   });
 

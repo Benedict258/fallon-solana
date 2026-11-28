@@ -32,6 +32,8 @@ export interface SignedQuote extends QuoteFields {
   signature: string; // hex
   /** Unsigned display extras from the clinic. */
   meta?: { clinicName?: string; distanceKm?: number; languages?: string[] };
+  /** Sponsor care category index (0 menstrual, 1 maternal/postnatal, 2 contraception); set by the agent, checked on chain against category budgets. Not part of the clinic's signature. */
+  careCategory?: number;
 }
 export interface ShareScope {
   /** Which fields of her health summary this clinic may read. */

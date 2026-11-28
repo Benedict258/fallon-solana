@@ -4,7 +4,7 @@
  * Nothing here moves pool money; on-chain writes are clinic registration (sponsor-signed, demo key)
  * and agent-policy allowlist updates.
  */
-import { CATEGORY_IDS, PROBATION, verifyLicence } from "./care";
+import { CATEGORY_IDS, PROBATION, categoryBudgets, verifyLicence } from "./care";
 import { createHmac, randomBytes } from "crypto";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { sha256 } from "@noble/hashes/sha256";
@@ -194,7 +194,7 @@ export interface SponsorProfile {
   visitsPerMemberPerQuarter?: number | null; categoryBudgetsUsd?: Record<string, number>; createdAt: number; updatedAt: number;
 }
 export async function getSponsorProfile() { return getStore().getDoc<SponsorProfile>("sponsor_profile", chain().sponsor.toBase58()); }
-export async function sponsorSetup(b: any, ops: { deposit(a: bigint): Promise<any>; setAgentPolicy(p: any): Promise<any> }) {
+export async function sponsorSetup(b: any, ops: { deposit(a: bigint): Promise<any>; setAgentPolicy(p: any): Promise<any>; setCareLimits(p: any): Promise<any> }) {
   const { client, sponsor, env } = chain();
   const s = await client.fetchSponsor(sponsor);
   const prev = await getSponsorProfile();
@@ -209,25 +209,34 @@ export async function sponsorSetup(b: any, ops: { deposit(a: bigint): Promise<an
   await getStore().putDoc("sponsor_profile", sponsor.toBase58(), profile);
   if (profile.contactEmail || profile.adminWallet) await setRole({ email: profile.contactEmail, wallet: profile.adminWallet, role: "sponsor", org: sponsor.toBase58() });
   const actions: Record<string, unknown> = {};
+  // Care limits go on chain first (this also migrates a v1 policy account before set_agent_policy reads it).
+  if (b?.visitsPerMemberPerQuarter !== undefined || b?.categoryBudgetsUsd) actions.careLimits = await ops.setCareLimits({ visitsPerMemberPerQuarter: profile.visitsPerMemberPerQuarter, categoryBudgetsUsd: profile.categoryBudgetsUsd ?? (await categoryBudgets()) });
   if (b?.agentPolicy) actions.agentPolicy = await ops.setAgentPolicy(b.agentPolicy);
   if (Number(b?.fundUsd) > 0) actions.funded = await ops.deposit(toUnits(Number(b.fundUsd)));
   return {
     sponsor: sponsor.toBase58(), onchain: s ? "exists" : "missing (run npm run seed)", profile, actions,
     intermediary: env.intermediary.publicKey.toBase58(),
-    note: "Demo: one sponsor per deployment, created on-chain by the seed script with the server-held demo key. visitsPerMemberPerQuarter is enforced by the agent (off-chain, deterministic); on-chain, her enrolment's max visits per period also applies.",
+    note: "Demo: one sponsor per deployment, created on-chain by the seed script with the server-held demo key. visitsPerMemberPerQuarter and categoryBudgetsUsd are written to the on-chain AgentPolicy (set_care_limits) and enforced by the program on every reservation and payment; the agent pre-checks them to give friendly reasons.",
   };
 }
 /** Paid visits for one enrolment in the current calendar quarter (UTC), from on-chain receipts. */
+/** Paid visits for one enrolment in the current calendar quarter (UTC): the on-chain QuarterVisits counter. */
 export async function visitsThisQuarter(enrollment: string) {
-  const d = new Date(); const qStart = Date.UTC(d.getUTCFullYear(), Math.floor(d.getUTCMonth() / 3) * 3, 1) / 1000;
-  const ev = await chain().client.listPaymentReceipts({ enrollment, limit: 100 });
-  return ev.filter((e) => (e.blockTime ?? 0) >= qStart).length;
+  return chain().client.fetchQuarterVisits(new PublicKey(enrollment));
+}
+/** The sponsor's quarterly limit: on-chain AgentPolicy first, then the profile (pre-upgrade sponsors). */
+export async function quarterLimit(): Promise<{ limit: number | null; source: "on-chain" | "off-chain" }> {
+  const { client, sponsor } = chain();
+  const ap: any = await client.fetchAgentPolicy(sponsor).catch(() => null);
+  if (ap?.maxVisitsPerQuarter) return { limit: ap.maxVisitsPerQuarter, source: "on-chain" };
+  const p = await getSponsorProfile();
+  return { limit: p?.visitsPerMemberPerQuarter ?? null, source: "off-chain" };
 }
 export async function quarterBlocker(enrollment: string): Promise<string | null> {
-  const p = await getSponsorProfile();
-  if (!p?.visitsPerMemberPerQuarter) return null;
+  const { limit, source } = await quarterLimit();
+  if (!limit) return null;
   const n = await visitsThisQuarter(enrollment);
-  return n >= p.visitsPerMemberPerQuarter ? `quarterly visit limit reached (${n}/${p.visitsPerMemberPerQuarter} this quarter, sponsor rule)` : null;
+  return n >= limit ? `quarterly visit limit reached (${n}/${limit} this quarter, sponsor rule, ${source})` : null;
 }
 
 // ───────── her receipts and active shares ─────────

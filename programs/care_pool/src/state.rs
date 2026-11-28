@@ -9,6 +9,11 @@ pub const ENROLLMENT_SEED: &[u8] = b"enrollment";
 pub const CLINIC_SEED: &[u8] = b"clinic";
 pub const RESERVATION_SEED: &[u8] = b"res";
 pub const AGENT_POLICY_SEED: &[u8] = b"agent_policy";
+pub const VISITS_SEED: &[u8] = b"visits";
+/// Sponsor-chosen care categories with their own budgets: 0 menstrual health, 1 maternal & postnatal, 2 contraception.
+pub const CARE_CATEGORIES: usize = 3;
+/// Size of an AgentPolicy written before the care limits (v1); `set_care_limits` grows it in place.
+pub const AGENT_POLICY_V1_LEN: usize = 8 + 32 + 8 + 8 + 8 + 1 + 32 * MAX_ALLOWLIST + 1 + 8 + 8 + 1;
 pub const MAX_ALLOWLIST: usize = 8;
 pub const DAY_SECS: i64 = 86_400;
 
@@ -135,6 +140,7 @@ pub struct Reservation {
     pub quote_hash: [u8; 32],
     pub expires_at: i64,
     pub bump: u8,
+    pub care_category: u8,
 }
 
 /// Policy wallet: the sponsor's hard limits on what the agent key may pay, enforced on chain by
@@ -157,4 +163,37 @@ pub struct AgentPolicy {
     pub day_start: i64,
     pub spent_today: u64,
     pub bump: u8,
+    // ── v2 care limits (appended; v1 accounts are grown by `set_care_limits`) ──
+    /// Max paid visits per member per calendar quarter (UTC). 0 = no quarterly limit.
+    pub max_visits_per_quarter: u16,
+    /// Per care-category budget in token base units. All zero = categories not enforced.
+    pub category_budget: [u64; CARE_CATEGORIES],
+    pub category_spent: [u64; CARE_CATEGORIES],
+    /// Held by live reservations, so two approval cards cannot both claim the last of a budget.
+    pub category_reserved: [u64; CARE_CATEGORIES],
+}
+
+/// Paid visits for one member in one calendar quarter. PDA ["visits", enrollment, quarter_id LE],
+/// quarter_id = year * 4 + (month - 1) / 3 (UTC). Holds a count only: no clinic, no service.
+#[account]
+#[derive(InitSpace)]
+pub struct QuarterVisits {
+    pub enrollment: Pubkey,
+    pub quarter_id: u32,
+    pub count: u16,
+    pub bump: u8,
+}
+
+/// Calendar quarter id for a unix timestamp (UTC), matching sdk `quarterId()`.
+pub fn quarter_id(ts: i64) -> u32 {
+    // Howard Hinnant's civil_from_days
+    let z = ts.div_euclid(DAY_SECS) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    (y * 4 + (m - 1) / 3) as u32
 }

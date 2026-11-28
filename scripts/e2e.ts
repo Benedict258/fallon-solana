@@ -236,7 +236,7 @@ async function flow() {
   // 18. sponsor setup with "visits per member per quarter" (agent-enforced)
   await post("/api/sponsor/setup", { programName: "Demo Campus Health Fund", intermediaryName: "Campus Health Office", contactEmail: "fund@campus.example", visitsPerMemberPerQuarter: 1 });
   const capped = await post("/api/agent/run", { enrollment, flag: { ruleId: "follow_up", label: "follow-up visit", severity: "routine" } });
-  assert(capped.decision === "blocked" && capped.decisionReasons.some((r: string) => r.includes("quarterly visit limit")), `quarter rule: ${capped.decision} ${capped.decisionReasons}`);
+  assert(capped.decision === "blocked" && capped.decisionReasons.some((r: string) => r.includes("quarterly visit limit") && r.includes("on-chain")), `quarter rule: ${capped.decision} ${capped.decisionReasons}`);
   await post("/api/sponsor/setup", { visitsPerMemberPerQuarter: null });
   ok("sponsor rule: visits per member per quarter blocks the agent", capped.decisionReasons.find((r: string) => r.includes("quarterly")));
 
@@ -273,14 +273,17 @@ async function flow() {
   ok("maternal red-flag rules: emergency -> urgent care, infection -> see a clinician, contraception routed", { emergency: mEm.flags.map((f: any) => f.code), soon: mInf.flags.map((f: any) => f.code) });
 
   const cats = (await get("/api/sponsor/categories")).categories;
-  assert(cats.length === 3 && cats.every((c: any) => c.funded), "three funded categories");
+  assert(cats.length === 3 && cats.every((c: any) => c.funded && c.source === "on-chain"), `three funded on-chain categories: ${JSON.stringify(cats)}`);
   const mRun = await post("/api/agent/run", { enrollment, flag: { ruleId: mInf.flags[0].code, label: mInf.flags[0].label, severity: "soon" }, service: "consultation" });
   assert(mRun.careCategory === "maternal_postnatal" && mRun.candidates.length && mRun.candidates.every((c: any) => ["demo-clinic-a", "demo-clinic-c", reg.id].includes(c.clinic.directoryId)), `maternal run only uses maternal clinics: ${mRun.candidates.map((c: any) => c.clinic.directoryId)}`);
   if (mRun.reservation) await post("/api/agent/decline", { enrollment, nonce: mRun.chosen.quote.nonce });
   await post("/api/sponsor/setup", { categoryBudgetsUsd: { menstrual_health: 2000, maternal_postnatal: 2000, contraception: 0 } });
   const cRun = await post("/api/agent/run", { enrollment, flag: { ruleId: "contraception_counselling", severity: "routine" } });
   assert(cRun.decision === "blocked" && cRun.decisionReasons.some((r: string) => r.includes("does not fund contraception")), `unfunded category: ${cRun.decisionReasons}`);
-  await post("/api/sponsor/setup", { categoryBudgetsUsd: { menstrual_health: 1, maternal_postnatal: 2000, contraception: 1000 } });
+  // exhaust menstrual health: the program refuses budgets below spent + held, so set it to exactly that
+  const men = (await get("/api/sponsor/categories")).categories.find((c: any) => c.category === "menstrual_health");
+  const menFloor = Math.max(0.01, Math.round((men.spentUsd + men.heldUsd) * 1e6) / 1e6);
+  await post("/api/sponsor/setup", { categoryBudgetsUsd: { menstrual_health: menFloor, maternal_postnatal: 2000, contraception: 1000 } });
   const bRun = await post("/api/agent/run", { enrollment, flag: { ruleId: "long_cycles", severity: "routine" }, service: "consultation" });
   assert(bRun.decision === "blocked" && bRun.decisionReasons.some((r: string) => r.includes("budget has")), `category budget: ${bRun.decisionReasons}`);
   await post("/api/sponsor/setup", { categoryBudgetsUsd: { menstrual_health: 2000, maternal_postnatal: 2000, contraception: 1000 } });

@@ -103,6 +103,15 @@ export async function runSeed(opts: { log?: (s: string) => void } = {}) {
     await send([await client.registerClinic(sponsorAuth.publicKey, { quoteKey: qk.publicKey, payout, name: c.name.slice(0, 32), services: serviceMask(...(c.services as any)), verifiedUntil: Math.floor(Date.now() / 1000) + 365 * 86400, verificationRef: ref })], [sponsorAuth]);
     log(`registered ${c.id} -> ${addr}`);
   }
+  // v1 -> v2 policy wallet: an AgentPolicy written before the care limits is grown in place by set_care_limits.
+  const { CARE_CATEGORY_BY_INDEX } = await import("../sdk");
+  const seedBudgets = () => CARE_CATEGORY_BY_INDEX.map((c) => toUnits(Number((seed as any).categoryBudgetsUsd?.[c] ?? 0))) as [bigint, bigint, bigint];
+  const seedVpq = Number(process.env.FALLON_VISITS_PER_QUARTER ?? 0);
+  const apInfo = await conn.getAccountInfo(client.agentPolicyOf(sponsor));
+  if (apInfo && apInfo.data.length < 413) {
+    await send([await client.setCareLimits(sponsorAuth.publicKey, seedVpq, seedBudgets())], [sponsorAuth]);
+    log("agent policy migrated to v2 (care limits on chain)");
+  }
   // Policy wallet: the sponsor's on-chain limits for the agent key (allowlist = the registered clinics).
   if (!(await client.fetchAgentPolicy(sponsor)) || process.env.SEED_RESET_AGENT_POLICY) {
     const allow = (await client.listClinics(sponsor, { fresh: true })).slice(0, 8).map((c) => new PublicKey(c.address));
@@ -111,6 +120,10 @@ export async function runSeed(opts: { log?: (s: string) => void } = {}) {
       autoPayMax: toUnits(Number(process.env.FALLON_AGENT_AUTOPAY_MAX_USD ?? 10)), categories: serviceMask("consultation", "diagnostics", "follow_up", "supplies"), allowlist: allow,
     })], [sponsorAuth]);
     log(`agent policy set (allowlist: ${allow.length} clinics)`);
+  }
+  if (!(await client.fetchAgentPolicy(sponsor))!.categoriesEnforced) {
+    await send([await client.setCareLimits(sponsorAuth.publicKey, seedVpq, seedBudgets())], [sponsorAuth]);
+    log("care limits set on chain (category budgets from the seed, visits/quarter " + (seedVpq || "off") + ")");
   }
   // Agent ops budget: a SEPARATE wallet that pays for tools (never the care pool).
   if (!process.env.FALLON_OPS_KEY) { const k = Keypair.generate(); upsertEnv({ FALLON_OPS_KEY: b58(k) }); process.env.FALLON_OPS_KEY = b58(k); }

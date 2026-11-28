@@ -45,9 +45,18 @@ export async function categoryLedger() {
   }
   return out;
 }
+/** On-chain category budgets (AgentPolicy) are the source of truth once the sponsor has set them; off-chain profile budgets otherwise. */
 export async function categoryStatus() {
-  const [budgets, ledger] = await Promise.all([categoryBudgets(), categoryLedger()]);
-  return CATEGORY_IDS.map((c) => ({ category: c, label: CARE_CATEGORIES[c].label, budgetUsd: budgets[c], spentUsd: ledger[c].spentUsd, heldUsd: ledger[c].heldUsd, remainingUsd: Math.max(0, budgets[c] - ledger[c].spentUsd - ledger[c].heldUsd), funded: budgets[c] > 0 }));
+  const { client, sponsor } = chain();
+  const [budgets, ledger, ap] = await Promise.all([categoryBudgets(), categoryLedger(), client.fetchAgentPolicy(sponsor).catch(() => null) as Promise<any>]);
+  const onchain = !!ap?.categoriesEnforced;
+  return CATEGORY_IDS.map((c) => {
+    const oc = onchain ? ap.categoryBudgets[c] : null;
+    const budgetUsd = oc ? Number(fromUnits(oc.budget)) : budgets[c];
+    const spentUsd = oc ? Number(fromUnits(oc.spent)) : ledger[c].spentUsd;
+    const heldUsd = oc ? Number(fromUnits(oc.reserved)) : ledger[c].heldUsd;
+    return { category: c, label: CARE_CATEGORIES[c].label, budgetUsd, spentUsd, heldUsd, remainingUsd: Math.max(0, budgetUsd - spentUsd - heldUsd), funded: budgetUsd > 0, source: onchain ? "on-chain" : "off-chain" };
+  });
 }
 /** Agent check: the visit's category must be funded and have room for this amount. */
 export async function categoryBlocker(category: CareCategory, amountUsd: number, excludeRunHeld = 0): Promise<string | null> {

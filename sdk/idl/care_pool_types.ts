@@ -950,6 +950,37 @@ export type CarePool = {
           "optional": true
         },
         {
+          "name": "quarterVisits",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  105,
+                  115,
+                  105,
+                  116,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "enrollment"
+              },
+              {
+                "kind": "arg",
+                "path": "a.quarterId"
+              }
+            ]
+          }
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        },
+        {
           "name": "instructions",
           "address": "Sysvar1nstructions1111111111111111111111111"
         },
@@ -1333,6 +1364,39 @@ export type CarePool = {
         {
           "name": "rentReceiver",
           "writable": true
+        },
+        {
+          "name": "agentPolicy",
+          "docs": [
+            "Policy wallet, to free the category hold (optional for sponsors without an agent policy)."
+          ],
+          "writable": true,
+          "optional": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  103,
+                  101,
+                  110,
+                  116,
+                  95,
+                  112,
+                  111,
+                  108,
+                  105,
+                  99,
+                  121
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "sponsor"
+              }
+            ]
+          }
         }
       ],
       "args": []
@@ -1434,6 +1498,7 @@ export type CarePool = {
         },
         {
           "name": "agentPolicy",
+          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -1489,7 +1554,10 @@ export type CarePool = {
                 "account": "enrollment"
               }
             ]
-          }
+          },
+          "relations": [
+            "quarterVisits"
+          ]
         },
         {
           "name": "clinic",
@@ -1517,6 +1585,13 @@ export type CarePool = {
               }
             ]
           }
+        },
+        {
+          "name": "quarterVisits",
+          "docs": [
+            "Her visits counter for this quarter, if it exists yet (lets reserve refuse early)."
+          ],
+          "optional": true
         },
         {
           "name": "reservation",
@@ -1795,6 +1870,105 @@ export type CarePool = {
           "name": "allowlist",
           "type": {
             "vec": "pubkey"
+          }
+        }
+      ]
+    },
+    {
+      "name": "setCareLimits",
+      "docs": [
+        "Care limits on the policy wallet: visits per member per quarter and per-category budgets.",
+        "Grows a v1 AgentPolicy in place (the sponsor authority pays the extra rent) and keeps",
+        "spent/reserved counters. A budget may not be set below what is already spent + held."
+      ],
+      "discriminator": [
+        18,
+        69,
+        198,
+        248,
+        252,
+        144,
+        7,
+        174
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "sponsor"
+          ]
+        },
+        {
+          "name": "sponsor",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  112,
+                  111,
+                  110,
+                  115,
+                  111,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "authority"
+              }
+            ]
+          }
+        },
+        {
+          "name": "agentPolicy",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  103,
+                  101,
+                  110,
+                  116,
+                  95,
+                  112,
+                  111,
+                  108,
+                  105,
+                  99,
+                  121
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "sponsor"
+              }
+            ]
+          }
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "maxVisitsPerQuarter",
+          "type": "u16"
+        },
+        {
+          "name": "categoryBudget",
+          "type": {
+            "array": [
+              "u64",
+              3
+            ]
           }
         }
       ]
@@ -2141,6 +2315,19 @@ export type CarePool = {
       ]
     },
     {
+      "name": "quarterVisits",
+      "discriminator": [
+        67,
+        148,
+        179,
+        124,
+        190,
+        143,
+        116,
+        247
+      ]
+    },
+    {
       "name": "reservation",
       "discriminator": [
         188,
@@ -2179,6 +2366,19 @@ export type CarePool = {
         108,
         112,
         126
+      ]
+    },
+    {
+      "name": "careLimitsSet",
+      "discriminator": [
+        155,
+        191,
+        152,
+        83,
+        174,
+        27,
+        98,
+        241
       ]
     },
     {
@@ -2500,6 +2700,31 @@ export type CarePool = {
     },
     {
       "code": 6037,
+      "name": "categoryNotFunded",
+      "msg": "This care category has no budget from the sponsor"
+    },
+    {
+      "code": 6038,
+      "name": "categoryBudgetExceeded",
+      "msg": "This care category's budget is used up"
+    },
+    {
+      "code": 6039,
+      "name": "quarterVisitLimit",
+      "msg": "Member has reached the sponsor's visits-per-quarter limit"
+    },
+    {
+      "code": 6040,
+      "name": "badQuarter",
+      "msg": "Quarter id does not match the current calendar quarter"
+    },
+    {
+      "code": 6041,
+      "name": "categoryMismatch",
+      "msg": "Reservation was made under a different care category"
+    },
+    {
+      "code": 6042,
       "name": "overflow",
       "msg": "Math overflow"
     }
@@ -2573,6 +2798,46 @@ export type CarePool = {
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "maxVisitsPerQuarter",
+            "docs": [
+              "Max paid visits per member per calendar quarter (UTC). 0 = no quarterly limit."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "categoryBudget",
+            "docs": [
+              "Per care-category budget in token base units. All zero = categories not enforced."
+            ],
+            "type": {
+              "array": [
+                "u64",
+                3
+              ]
+            }
+          },
+          {
+            "name": "categorySpent",
+            "type": {
+              "array": [
+                "u64",
+                3
+              ]
+            }
+          },
+          {
+            "name": "categoryReserved",
+            "docs": [
+              "Held by live reservations, so two approval cards cannot both claim the last of a budget."
+            ],
+            "type": {
+              "array": [
+                "u64",
+                3
+              ]
+            }
           }
         ]
       }
@@ -2605,6 +2870,35 @@ export type CarePool = {
           {
             "name": "allowlistLen",
             "type": "u8"
+          },
+          {
+            "name": "ts",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "careLimitsSet",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "sponsor",
+            "type": "pubkey"
+          },
+          {
+            "name": "maxVisitsPerQuarter",
+            "type": "u16"
+          },
+          {
+            "name": "categoryBudget",
+            "type": {
+              "array": [
+                "u64",
+                3
+              ]
+            }
           },
           {
             "name": "ts",
@@ -2982,6 +3276,17 @@ export type CarePool = {
                 32
               ]
             }
+          },
+          {
+            "name": "careCategory",
+            "type": "u8"
+          },
+          {
+            "name": "quarterId",
+            "docs": [
+              "Current calendar quarter (seeds the QuarterVisits counter); must match the clock."
+            ],
+            "type": "u32"
           }
         ]
       }
@@ -3162,6 +3467,34 @@ export type CarePool = {
       }
     },
     {
+      "name": "quarterVisits",
+      "docs": [
+        "Paid visits for one member in one calendar quarter. PDA [\"visits\", enrollment, quarter_id LE],",
+        "quarter_id = year * 4 + (month - 1) / 3 (UTC). Holds a count only: no clinic, no service."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "enrollment",
+            "type": "pubkey"
+          },
+          {
+            "name": "quarterId",
+            "type": "u32"
+          },
+          {
+            "name": "count",
+            "type": "u16"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
       "name": "quoteReserved",
       "type": {
         "kind": "struct",
@@ -3247,6 +3580,10 @@ export type CarePool = {
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "careCategory",
+            "type": "u8"
           }
         ]
       }
@@ -3311,6 +3648,13 @@ export type CarePool = {
           {
             "name": "quoteExpiresAt",
             "type": "i64"
+          },
+          {
+            "name": "careCategory",
+            "docs": [
+              "Sponsor care category (0..CARE_CATEGORIES); checked against the policy's category budgets."
+            ],
+            "type": "u8"
           }
         ]
       }
