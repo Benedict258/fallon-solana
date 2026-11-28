@@ -55,6 +55,13 @@ async function main() {
   const { runSeed } = await import("./seed");
   await runSeed({ log: (s) => console.log(`  seed: ${s}`) });
   process.env.QUIET = "1";
+  if (devnet && !process.env.FALLON_LOW_BALANCE_USD) {
+    // the long-lived devnet pool holds more than the local one: set the alert line just above what is available
+    const { chain } = await import("../server/env");
+    const { client, sponsor } = chain();
+    const avail = Number((await client.fetchSponsor(sponsor))!.budget.available) / 1e6;
+    process.env.FALLON_LOW_BALANCE_USD = String(Math.ceil(avail + 1000));
+  }
   process.env.FALLON_LOW_BALANCE_USD ??= "6000"; // force the treasury alert path in the e2e
   process.env.FALLON_AUDIT_MIN_RATINGS ??= "1"; // test only: production keeps 5 (k-anonymity)
   process.env.FALLON_AUDIT_NEW_MEMBER_SPIKE ??= "1"; // test only: trigger the new-member spike flag
@@ -313,7 +320,7 @@ async function flow() {
   // 23. impact metrics, quarterly export, public receipt verify link
   const im = await get("/api/sponsor/impact");
   for (const k of ["visitsPaid", "redFlagsCaughtEarly", "medianHoursCheckInToVisit", "followUpRatePct", "averageRating", "quoteShoppingSavingsUsd", "spendPerCareCategory", "receiptVerify"]) assert(k in im, `impact metric ${k}`);
-  assert(im.averageRating === null && im.visitsPaid === "<5", "impact k-gated");
+  assert(im.averageRating === null && (im.visitsPaid === "<5" || Number(im.visitsPaid) >= 5), `impact k-gated: ${im.visitsPaid}`); // devnet pool has history: shown only at 5+
   const qcsv = await (await fetch(BASE + "/api/sponsor/impact/quarterly?format=csv")).text();
   assert(qcsv.startsWith("metric,value") && qcsv.includes("red_flags_caught_early"), "quarterly csv");
   const vr = await get(`/api/receipts/${paid.signature}/verify`);

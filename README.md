@@ -51,16 +51,16 @@ The Care Navigator runs a fixed tool pipeline. Every step is logged in a trace r
 | # | Feature | Where | What it does |
 |---|---|---|---|
 | 1 | **Treasury agent** | `server/agent/treasury.ts`, `GET /api/sponsor/treasury` | 14-day burn rate, runway days, `low_balance` and `runway` alerts written to notifications, and an **unsigned top-up transaction draft** (`fund_pool`, fee payer = sponsor) that the sponsor signs. `POST /api/sponsor/treasury/submit` relays a sponsor-signed draft. `POST /api/demo/treasury/sign-topup` signs with the demo sponsor key (demo only). |
-| 2 | **Policy wallet** | on-chain `AgentPolicy` PDA `["agent_policy", sponsor]`, `set_agent_policy` | Per-visit cap, **daily cap** (rolling UTC day, `spent_today`), auto-pay max, care-category bitmask, **clinic allowlist** (≤ 8). Enforced **on-chain** in `reserve_quote` and `pay_clinic`, so a compromised agent key cannot exceed it. Requires `daily ≥ per_visit ≥ auto_pay_max`. |
+| 2 | **Policy wallet** | on-chain `AgentPolicy` PDA `["agent_policy", sponsor]`, `set_agent_policy` | Per-visit cap, **daily cap** (rolling UTC day, `spent_today`), auto-pay max, care-category bitmask, **clinic allowlist** (≤ 8). Enforced **on-chain** in `reserve_quote` and `pay_clinic`, so a compromised agent key cannot exceed it. Requires `daily ≥ per_visit ≥ auto_pay_max`. **v2 care limits** (`set_care_limits`): `max_visits_per_quarter` per member, counted in a `QuarterVisits` PDA `["visits", enrollment, quarter_id]` (UTC calendar quarter, count only), and **per-category budgets** `category_budget/spent/reserved[3]` (menstrual, maternal & postnatal, contraception). Reservations hold category budget; releases free it; payments move it to spent. A budget cannot be set below spent + held. v1 policy accounts are grown in place. |
 | 3 | **Quote shopping** | `navigator.ts` | Collects Ed25519-signed quotes, checks each against the Firecrawl-extracted public price list (price guard), reserves the best-ranked quote that passes every policy check, and logs **savings vs the median quote** (`shopping.savingsVsMedianUsd`). |
 | 4 | **Agent pays for its own tools** | `server/agent/opsbudget.ts`, `GET /api/agent/ops` | A **separate ops wallet** (`FALLON_OPS_KEY`) pays per call: `firecrawl_scrape` 0.01, `clinic_verification` 0.002, `price_guard` 0.001 test-USDC. Each call is an SPL `transferChecked` to the tool-provider wallet with a memo `fallon-ops:<tool>:x<units>:<id>`, receipted on devnet and capped daily (`FALLON_OPS_DAILY_CAP_USD`, default 1). The code refuses if the source is the care vault, and the program has no path for tools to draw on the pool. **This is not x402.** It is a plain transfer to a provider wallet we control. |
 | 5 | **Audit agent** | `server/agent/audit.ts`, `POST /api/audit/run`, cron | Reconciles on-chain receipts against agent runs and flags **duplicates** (same enrolment + clinic + service within 24 h) and **price spikes** (> 2× median with ≥ 3 samples, or > 1.5× the clinic's public list max). It auto-calls `pause_clinic` (agent-signed, **moves no money**; only the sponsor can re-activate) and notifies the sponsor. |
 
-## 3a. Care categories, ratings, rerouting and anti-fraud (off-chain, deterministic)
+## 3a. Care categories, ratings, rerouting and anti-fraud (category budgets and the quarterly rule on chain; the rest off-chain, deterministic)
 
 All of this runs before the agent reserves or pays. The program's on-chain checks still apply on top. None of it needed a program upgrade.
 
-- **Sponsor-chosen care categories:** menstrual health, maternal and postnatal care (including nursing mothers), and contraception. The sponsor sets a budget per category (`POST /api/sponsor/setup {categoryBudgetsUsd}`; the demo seed is 2000/2000/1000). The agent derives the category from the flag rule and only uses clinics that serve it. It refuses when the category is unfunded or its budget (spent + held) is exhausted. `GET /api/sponsor/categories` shows the ledger. Budgets are an **off-chain ledger over the single on-chain pool**.
+- **Sponsor-chosen care categories:** menstrual health, maternal and postnatal care (including nursing mothers), and contraception. The sponsor sets a budget per category (`POST /api/sponsor/setup {categoryBudgetsUsd}`; the demo seed is 2000/2000/1000). The agent derives the category from the flag rule and only uses clinics that serve it. It refuses when the category is unfunded or its budget (spent + held) is exhausted. `GET /api/sponsor/categories` shows the ledger. Budgets live in the on-chain `AgentPolicy` (`set_care_limits`) and the program enforces them on every reservation and payment; the agent pre-checks them for friendly reasons. Trade-off: the category is a public per-sponsor counter on chain, so an observer diffing `category_spent` around a payment can infer that payment's category. Per-payment events still carry no category.
 - **Maternal red-flag rules** (`sdk/maternal.ts`, on device; also `POST /api/maternal/check`, which is stateless) follow WHO postnatal and POST-BIRTH warning signs and err towards escalation. Heavy bleeding, seizure, chest pain, trouble breathing, thoughts of self-harm, severe headache or vision changes (pregnancy or ≤ 6 weeks after birth), reduced fetal movement, a painful swollen calf, or fever in pregnancy all lead to **urgent care, and the agent never pays**. Infection signs, breast pain, swelling, urinary pain or low mood lead to "This is not a diagnosis. Please see a clinician" soon. The postnatal check, feeding support and contraception questions are routine. Sample inputs are in `data/demo/maternal-checkins.json`.
 - **Ratings:** after a paid visit she gives a 1–5 rating plus optional tags (`POST /api/ratings`). It is signed by her Care Key over `fallon-rating-v1:<tx>:<rating>:<tags>`, checked against her on-chain receipt, and limited to one per visit. It is stored without her enrolment or key. Clinic reputation (`GET /api/clinics/reputation`) shows averages only after 5 ratings. Candidates carry `reputation` and `probation`.
 - **Rerouting:** the audit agent pauses a clinic on a **low rating** (average < 2.5 over ≥ 5 ratings), a **price spike** or a **duplicate** (`pause_clinic`, which moves no money). It returns that clinic's live holds to the pool's available balance and notifies the sponsor with the reason. New visits automatically go to other approved, active clinics. **Funds stay in the pool**; nothing is refunded to or withdrawn by the sponsor.
@@ -73,7 +73,7 @@ All of this runs before the agent reserves or pays. The program's on-chain check
 
 ## 4. Receipts and notifications (sponsor)
 
-- **On-chain events:** `PoolFunded`, `PoolPaused`, `AgentPolicySet`, `QuoteReserved`, `ReservationReleased {reason: 0 paid, 1 expired, 2 declined via agent, 3 declined by her}`, `PaymentReceipt`, `ClinicPaused`. All carry `ts`.
+- **On-chain events:** `PoolFunded`, `PoolPaused`, `AgentPolicySet`, `CareLimitsSet`, `QuoteReserved`, `ReservationReleased {reason: 0 paid, 1 expired, 2 declined via agent, 3 declined by her}`, `PaymentReceipt`, `ClinicPaused`. All carry `ts`.
 - **Receipt record** (`GET /api/sponsor/receipts`, `?format=csv`): tx signature, clinic, amount, fee, net, fee bps, user-approved flag, Merkle leaf and index, receipts root, decision digest and explorer link. It contains **no identity, enrolment address or health data**, and **no per-row care category**: categories appear only in aggregates of 5 or more payments (`categories` in the JSON, `/sponsor/impact`, `/partner/cohort`).
 - **Merkle receipts:** each payment appends a leaf to a depth-16 tree whose root is stored on the sponsor account. `POST /api/verify` returns an inclusion proof.
 - **Notifications** (`GET /api/sponsor/notifications`): rows in `sponsor_notifications` (Supabase Realtime publication in `supabase/schema.sql`), built by the indexer from events plus treasury and audit alerts. Kinds: `payment`, `quote_reserved`, `reservation_released`, `pool_funded`, `pool_paused`, `agent_policy_set`, `clinic_paused`, `audit_flag`, `low_balance`, `runway`.
@@ -91,11 +91,11 @@ All of this runs before the agent reserves or pays. The program's on-chain check
 
 | Area | Status |
 |---|---|
-| `care_pool` program: vault custody, reservations, AgentPolicy, pause_clinic, Ed25519 quote and approval checks, nonce replay guard, fee split ≤ 5%, Merkle receipts, events | **Implemented**, deployed on devnet, 26 tests |
+| `care_pool` program: vault custody, reservations, AgentPolicy, pause_clinic, Ed25519 quote and approval checks, nonce replay guard, fee split ≤ 5%, Merkle receipts, events | **Implemented**, deployed on devnet (upgraded in place with v2 care limits), 30 tests |
 | No-withdraw custody | **Implemented** (no instruction exists; a test asserts the IDL has no withdraw) |
 | Care Key relay (she holds no SOL), invite enrolment, encrypted share with key release after payment | **Implemented** |
 | Treasury agent, audit agent (real `pause_clinic` txs), quote shopping, policy wallet | **Implemented** (deterministic) |
-| Receipts API, CSV/JSON export, notifications, Merkle proof | **Implemented** (memory store; Supabase store and schema written but **not connected**, no credentials) |
+| Receipts API, CSV/JSON export, notifications, Merkle proof | **Implemented**. Supabase is configured (server-only secret key); the server switches from the memory store to Supabase on its own once `supabase/schema.sql` has been applied (`GET /api/store` shows which is live) |
 | Firecrawl price extraction | **Implemented** against a real public page (Microafia Healthcare, Nairobi, imaging price list). A saved extraction (`data/firecrawl.sample.microafia.json`) is the fallback |
 | LLM explanation | **Implemented** (Groq). Wording only |
 | Clinics and their quote signing | **Simulated** (`server/clinics/simulator.ts`, 3 demo clinics with server-held quote keys) |
@@ -104,17 +104,17 @@ All of this runs before the agent reserves or pays. The program's on-chain check
 | Sponsor signing | **Demo shortcut**: the server holds the demo sponsor key. Production: the sponsor signs drafts in their own wallet |
 | Agent tool micropayments | **Real devnet transfers** to our own tool-provider wallet. **Not x402**, no third-party provider is paid |
 | Email digest | **Stub** (`sent: false`) |
-| Supabase Realtime | Schema and publication written; **not deployed** |
+| Supabase Realtime | `sponsor_notifications` is added to the `supabase_realtime` publication by `supabase/schema.sql` (applied by hand in the SQL editor; there is no DB password here) |
 | Pollar login | Wired in the UI. Its config fetch is blocked by CORS from localhost (the app origin must be allow-listed in the Pollar dashboard). **Not verified end-to-end** |
-| Visits per member per quarter (sponsor rule) | **Agent-enforced (off-chain, deterministic)** from on-chain receipts for her enrolment. Her on-chain enrolment cap (`max_visits_per_period`) still applies. Moving the quarterly rule into `AgentPolicy` needs a program upgrade, which is deferred because devnet SOL is short |
+| Visits per member per quarter (sponsor rule) | **On-chain** (`AgentPolicy.max_visits_per_quarter` + `QuarterVisits` counter PDA, checked in `reserve_quote` and `pay_clinic`). Her own enrolment cap (`max_visits_per_period`) also applies |
 | Console records (invites, clinic applications, quote rules, sponsor profile, roles) | **Implemented** in the store (`console_docs` table for Supabase). With the memory store they reset when a serverless instance restarts |
 | Self-registered clinics | Registered on-chain by the sponsor's approval. Their quote key is **generated and held by the server (simulated clinic)** |
-| Care categories and budgets | **Implemented, off-chain ledger** over the one on-chain pool. On-chain the program sees only service classes |
+| Care categories and budgets | **On-chain budgets** in `AgentPolicy` (spent + reserved per category), one shared vault. The category is declared by the agent per visit (not part of the clinic's signed quote) |
 | Ratings, reputation, low-rating pause and reroute | **Implemented** (ratings Care-Key-signed and checked against on-chain receipts; the pause is a real `pause_clinic` tx) |
 | Maternal red-flag rules | **Implemented**, deterministic, not a diagnosis |
 | Clinic licence check | **Simulated** (format and expiry only; no registry call) |
 | Probation caps | **Implemented, agent-enforced** (off-chain) |
-| Impact metrics | **Implemented**. Savings, categories, red flags and time-to-visit come from visit records on this server (memory store until Supabase is connected) |
+| Impact metrics | **Implemented**. Savings, categories, red flags and time-to-visit come from visit records on this server (memory store until the Supabase schema is applied) |
 | Console auth | **None in the demo**: console and sponsor endpoints are open. `GET /me` is for UI routing, not access control |
 | Subscriptions / token-delegation funding | **Roadmap only**: rejected on-chain (`InvalidPolicy`) in this version |
 
@@ -158,6 +158,7 @@ Base URL: `/api`. Request and response bodies are JSON. Amounts are in base unit
 | `POST /sponsor/pause` | `{paused}` |
 | `POST /sponsor/deposit` | Demo top-up (sponsor key) |
 | `POST /sponsor/agent-policy` | Set AgentPolicy |
+| `POST /sponsor/care-limits` | On-chain visits per member per quarter + category budgets (`{visitsPerMemberPerQuarter, categoryBudgetsUsd}`) |
 | `GET /sponsor/receipts[?format=csv]` | Receipt records (JSON or CSV) |
 | `GET /sponsor/notifications` | Notifications (forces a sync and treasury check) |
 | `GET /sponsor/digest` | Email digest text (stub) |
